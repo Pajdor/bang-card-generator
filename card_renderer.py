@@ -1,170 +1,229 @@
 """Card rendering: builds the print-ready card image with Pillow. No GUI code here."""
-import random
-import textwrap
+import re
+from functools import lru_cache
 
-from PIL import (
-    Image,
-    ImageDraw,
-    ImageFont,
-    ImageFilter,
-    ImageTk,
-)
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 import config
+import richtext
+from card_model import STANDARD, Card
 
 
-def generate_card(card_type, art, cardValue, cardSuit, title, subtitle, author, description, backCardFlag, expansionArt, return_pil):
-    ### 1. SETUP - fonts, sizes, positions, paths
-    fontTitle = ImageFont.truetype(config.FONTS["title"], config.FONT_SIZES["title"])
-    fontSub = ImageFont.truetype(config.FONTS["subtitle"], config.FONT_SIZES["subtitle"])
-    fontBody = ImageFont.truetype(config.FONTS["body"], config.FONT_SIZES["body"])
-    valueSub = ImageFont.truetype(config.FONTS["subtitle"], config.FONT_SIZES["value"])
-    fontAuthor = ImageFont.truetype(config.FONTS["subtitle"], config.FONT_SIZES["author"])
-    cardWidth  = int(config.CARD_WIDTH_MM * config.DPI / 25.4)
-    cardHeight = int(config.CARD_HEIGHT_MM * config.DPI / 25.4)
-    titlePosition = (cardWidth // 2, int(0.12 * cardHeight))
-    subtitlePosition = (cardWidth / 2, int(0.175 * cardHeight))
-    valueSuitPosition = (int(0.11 * cardWidth), int(0.94 * cardHeight))
-    authorPosition = (int(0.87 * cardWidth), int(0.92 * cardHeight))
-    subtitleFlag = bool(subtitle)
-    authorFlag = bool(author)
+def card_size() -> tuple[int, int]:
+    """Card size in pixels at config.DPI."""
+    return int(config.CARD_WIDTH_MM * config.DPI / 25.4), int(config.CARD_HEIGHT_MM * config.DPI / 25.4)
 
-    if card_type in [0, 1, 2]:
-        cardValueSuitFlag = True
-        if subtitleFlag:
-            art_x, art_y = int(0.17 * cardWidth), int(0.20 * cardHeight)
-        else:
-            art_x, art_y = int(0.17 * cardWidth), int(0.175 * cardHeight)
+
+def generate_card(card: Card, art_path, include_back: bool = False) -> Image.Image:
+    """Render `card` (front, plus its back on the right if `include_back`) as an RGB image."""
+    card = card.normalized()
+    width, height = card_size()
+    is_standard = card.kind == STANDARD
+    # Titles shrink to fit: inside the border, and left of the health bullets on character cards
+    title_room = 0.8 * width if is_standard else 2 * (config.HEALTH_X - 0.5) * width - 0.04 * width
+    title_font = _fitted_font(config.FONTS["title"], config.FONT_SIZES["title"], card.title, title_room)
+    subtitle_font = _fitted_font(config.FONTS["subtitle"], config.FONT_SIZES["subtitle"], card.subtitle.upper(),
+                                 title_room)
+    has_subtitle = bool(card.subtitle.strip())
+
+    art_x = int((0.17 if is_standard else 0.2) * width)
+    art_y = int((0.20 if has_subtitle else 0.175) * height)
+    art_size = (width - 2 * art_x, width - 2 * art_x)
+
+    face = _border_face(card.border_color, (width, height))
+    draw = ImageDraw.Draw(face)
+    draw.text((width // 2, int(0.12 * height)), card.title, fill=config.TEXT_COLOR["title"], font=title_font,
+              anchor="mm")
+    if has_subtitle:
+        draw.text((width / 2, int(0.175 * height)), card.subtitle.upper(), fill=config.TEXT_COLOR["subtitle"],
+                  font=subtitle_font, anchor="mm")
+
+    art = _artwork(str(art_path), art_size)
+    face.paste(art, (art_x, art_y), art)
+
+    if is_standard:
+        _draw_value_and_suit(face, draw, card.value, card.suit, (int(0.11 * width), int(0.94 * height)))
+
+    border = Image.open(config.BORDER_PATH).convert("RGBA").resize((width, height), Image.LANCZOS)
+    face.paste(border, (0, 0), mask=border)
+
+    _draw_description(face, draw, card.description, top=int(art_y + art_size[1] + 0.02 * height),
+                      max_width=width - 2 * art_x)
+    if not is_standard:
+        _draw_health(face, card.health)
+
+    if include_back:
+        back_path = config.BACK_PLAYING_PATH if is_standard else config.BACK_CHARACTER_PATH
+        back = Image.open(back_path).convert("RGBA").resize((width, height), Image.LANCZOS)
+        back.paste(border, (0, 0), mask=border)
+        result = Image.new("RGBA", (width * 2, height), (255, 255, 255, 255))
+        result.paste(face, (0, 0), mask=face)
+        result.paste(back, (width, 0), mask=back)
     else:
-        cardValueSuitFlag = False
-        if subtitleFlag:
-            art_x, art_y = int(0.2 * cardWidth), int(0.20 * cardHeight)
-        else:
-            art_x, art_y = int(0.2 * cardWidth), int(0.175 * cardHeight)
-    
-    expArt_x, expArt_y = int(0.79 * cardWidth), int(0.021 * cardHeight)
-    expansionArtSize = (int(0.15 * cardWidth), int(0.15 * cardWidth))
-    artSize = (cardWidth - 2 * art_x, cardWidth - 2 * art_x)
-    textStart_y= int(art_y + artSize[0] + 0.02 * cardHeight)
-    textWidthPixels = cardWidth - (2 * art_x)
+        result = Image.new("RGBA", (width, height), (255, 255, 255, 255))
+        result.paste(face, (0, 0), mask=face)
+    return result.convert("RGB")
 
-    ### 2. CREATE FACE CARD
-    # Import template
-    faceCard = Image.open(config.TEMPLATES[card_type]).convert("RGBA")
-    faceCard = faceCard.resize((cardWidth, cardHeight), Image.LANCZOS)
-    draw = ImageDraw.Draw(faceCard)
 
-    # Add title
-    draw.text(titlePosition, title, fill=config.TEXT_COLOR["title"], font=fontTitle, anchor="mm")
+# ----- border -----
+def _border_face(color_name, size):
+    """Blank card face: the border template with its border recolored."""
+    template, mask = _border_template(str(config.BORDER_TEMPLATE), tuple(config.BORDER_TEMPLATE_COLOR), size)
+    color = config.BORDER_COLORS.get(color_name) or next(iter(config.BORDER_COLORS.values()))
+    solid = Image.new("RGBA", size, tuple(color) + (255,))
+    solid.putalpha(template.getchannel("A"))
+    return Image.composite(solid, template, mask)
 
-    # Add subtitle if provided
-    if subtitleFlag:
-        draw.text(subtitlePosition, subtitle.upper(), fill=config.TEXT_COLOR["subtitle"], font=fontSub, anchor="mm")
 
-    # Add author if provided
-    if authorFlag:
-        draw.text(authorPosition, author.upper(), fill=config.TEXT_COLOR["author"], font=fontAuthor, anchor="rm")
+@lru_cache(maxsize=4)
+def _border_template(path, template_color, size):
+    """Resized template plus a mask of how strongly each pixel is border (0 = white, 255 = border)."""
+    template = Image.open(path).convert("RGBA").resize(size, Image.LANCZOS)
+    channel = min(range(3), key=lambda c: template_color[c])  # channel with the most contrast to white
+    span = max(1, 255 - template_color[channel])
+    mask = template.getchannel(channel).point(lambda v: max(0, min(255, (255 - v) * 255 // span)))
+    return template, mask
 
-    # Add artwork    
-    artImg = Image.open(art).convert("RGBA")
-    artImg = artImg.resize(artSize, Image.LANCZOS)
 
-    # Add vignette (if enabled in config file)
+# ----- artwork, value & suit, health -----
+def _artwork(path, size):
+    art = Image.open(path).convert("RGBA").resize(size, Image.LANCZOS)
     if config.VIGNETTE_FLAG:
-        white_bg = Image.new("RGBA", artImg.size, config.VIGNETTE_COLOR)
-        mask = Image.new("L", artImg.size, 255)
-        draw_mask = ImageDraw.Draw(mask)
-        draw_mask.rectangle(
-            [config.VIGNETTE_MARGIN, config.VIGNETTE_MARGIN, artSize[0] - config.VIGNETTE_MARGIN, artSize[1] - config.VIGNETTE_MARGIN],
-            fill=0
-        )
-        mask = mask.filter(ImageFilter.GaussianBlur(radius=30))
-        artImg = Image.composite(white_bg, artImg, mask)
-    faceCard.paste(artImg, (int(art_x), int(art_y)), artImg)
-
-    # Add expansion art if provided
-    if expansionArt:
-        expArtImg = Image.open(expansionArt).convert("RGBA")
-        expArtImg = expArtImg.resize((expansionArtSize), Image.LANCZOS)
-        faceCard.paste(expArtImg, (expArt_x, expArt_y), expArtImg)
+        white_bg = Image.new("RGBA", size, config.VIGNETTE_COLOR)
+        mask = Image.new("L", size, 255)
+        margin = config.VIGNETTE_MARGIN
+        ImageDraw.Draw(mask).rectangle([margin, margin, size[0] - margin, size[1] - margin], fill=0)
+        art = Image.composite(white_bg, art, mask.filter(ImageFilter.GaussianBlur(radius=30)))
+    return art
 
 
-    # Add card value and suit (if applicable)
-    if cardValueSuitFlag:
-        if cardValue == "Random":
-            cardValue = random.choice(["2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A"])
-        if cardValue == "10":
-            modificator = 14
-        else:
-            modificator = 8
+def _draw_value_and_suit(face, draw, value, suit, position):
+    value_font = _font(config.FONTS["subtitle"], config.FONT_SIZES["value"])
+    spacing_font = _font(config.FONTS["subtitle"], config.FONT_SIZES["subtitle"])
+    icon_size = int(config.FONT_SIZES["value"] / 1.3)
+    icon = _suit_icon(suit, icon_size)
+    offset = 14 if value == "10" else 8
+    face.paste(icon, (int(position[0] + spacing_font.getlength(value) / 2 + offset),
+                      int(position[1] - config.FONT_SIZES["value"] / 2)), mask=icon)
+    outline = config.VALUE_OUTLINE_WIDTH
+    for dx in range(-outline, outline + 1):
+        for dy in range(-outline, outline + 1):
+            if dx or dy:
+                draw.text((position[0] + dx, position[1] + dy), value.upper(), fill=(255, 255, 255, 255),
+                          font=value_font, anchor="mm")
+    draw.text(position, value.upper(), fill=config.TEXT_COLOR["value"], font=value_font, anchor="mm")
 
-        # Paste suit image next to value
-        suitImg = Image.open(config.SUITS[cardSuit]).convert("RGBA")
-        suitImg = suitImg.resize((int(config.FONT_SIZES["value"]/1.3), int(config.FONT_SIZES["value"]/1.3)), Image.LANCZOS)
-        faceCard.paste(suitImg, 
-                       (int(valueSuitPosition[0] + fontSub.getlength(cardValue) / 2 + modificator), int(valueSuitPosition[1] - config.FONT_SIZES["value"] / 2)),
-                       mask=suitImg
-                       )
 
-        # Draw outline for value text
-        for adj_x in range(-config.VALUE_OUTLINE_WIDTH, config.VALUE_OUTLINE_WIDTH + 1):
-            for adj_y in range(-config.VALUE_OUTLINE_WIDTH, config.VALUE_OUTLINE_WIDTH + 1):
-                if adj_x != 0 or adj_y != 0:
-                    draw.text((valueSuitPosition[0] + adj_x, valueSuitPosition[1] + adj_y), 
-                    cardValue.upper(), fill=(255, 255, 255, 255), font=valueSub, anchor="mm")
+def _draw_health(face, health):
+    width, height = face.size
+    bullet = _bullet(int(config.HEALTH_BULLET_WIDTH * width))
+    per_column = config.HEALTH_PER_COLUMN
+    for index in range(health):
+        column, row = divmod(index, per_column)
+        rows = min(per_column, health - column * per_column)  # bullets in this column
+        top = (config.HEALTH_TOP if column == 0 else config.HEALTH_EXTRA_COLUMN_TOP) * height
+        room = config.HEALTH_BOTTOM * height - top - bullet.height
+        step = min(config.HEALTH_STEP * height, room / (rows - 1)) if rows > 1 else 0
+        x = config.HEALTH_X * width - column * config.HEALTH_COLUMN_STEP * width
+        face.alpha_composite(bullet, (int(x), int(top + row * step)))  # later bullets overlap earlier ones
 
-        # Add value text
-        draw.text(valueSuitPosition, cardValue.upper(), fill=config.TEXT_COLOR["value"], font=valueSub, anchor="mm")
-    
-    ## Add border
-    borderImg = Image.open(config.BORDER_PATH).convert("RGBA")
-    borderImg = borderImg.resize((cardWidth, cardHeight), Image.LANCZOS)
-    faceCard.paste(borderImg, (0,0), mask=borderImg)
-    ## Add description text
 
-    # Guess max chars per line based on average character width
-    avgCharWidth = fontBody.getlength("x")
-    max_chars = int(textWidthPixels / avgCharWidth)
-    current_y = textStart_y
-    lineHeight = fontBody.getbbox("Ay")[3] + 3
-    
-    # Add description with word wrapping
-    paragraphs = description.splitlines()
+@lru_cache(maxsize=8)
+def _bullet(width):
+    bullet = Image.open(config.HEALTH_BULLET_PATH).convert("RGBA")
+    return bullet.resize((width, round(bullet.height * width / bullet.width)), Image.LANCZOS)
 
-    for para in paragraphs:
-        if para.strip() == "":
-            # Empty line → vertical spacing
-            current_y += lineHeight
+
+@lru_cache(maxsize=16)
+def _suit_icon(suit, size):
+    return Image.open(config.SUITS[suit]).convert("RGBA").resize((size, size), Image.LANCZOS)
+
+
+# ----- rich text description -----
+@lru_cache(maxsize=32)
+def _font(path, size):
+    return ImageFont.truetype(str(path), size)
+
+
+def _fitted_font(path, size, text, max_width, min_scale=0.5):
+    """The font at `size`, or smaller (down to min_scale) until `text` fits in `max_width`."""
+    font, min_size = _font(path, size), int(size * min_scale)
+    while size > min_size and text and font.getlength(text) > max_width:
+        size -= 2
+        font = _font(path, size)
+    return font
+
+
+def _body_font(style):
+    """(font, fake_bold) for a rich text style."""
+    key = {(False, False): "body", (False, True): "body_italic",
+           (True, False): "body_bold", (True, True): "body_bold_italic"}[(style.bold, style.italic)]
+    path = config.FONTS.get(key)
+    if path:
+        return _font(path, config.FONT_SIZES["body"]), False
+    # No bold font file configured: outline the regular/italic font instead
+    return _font(config.FONTS["body_italic" if style.italic else "body"], config.FONT_SIZES["body"]), style.bold
+
+
+def _layout(markup, max_width, suit_size):
+    """Wrap rich text into lines of (kind, content, style, width) items; words never split across lines."""
+    items = []  # "word" groups (glued pieces without spaces between), "space", or "newline"
+    for segment in richtext.parse(markup):
+        if isinstance(segment, richtext.SuitSymbol):
+            piece = ("suit", segment.suit, None, suit_size)
+            if items and items[-1][0] == "word":
+                items[-1][1].append(piece)
+            else:
+                items.append(["word", [piece]])
             continue
+        for line_index, line in enumerate(segment.text.split("\n")):
+            if line_index:
+                items.append(["newline"])
+            for text in re.findall(r"\S+|\s+", line):
+                font, fake_bold = _body_font(segment.style)
+                piece = ("text", text, segment.style, font.getlength(text) + (2 if fake_bold else 0))
+                if text.isspace():
+                    items.append(["space", [piece]])
+                elif items and items[-1][0] == "word":
+                    items[-1][1].append(piece)
+                else:
+                    items.append(["word", [piece]])
 
-        wrapped_lines = textwrap.wrap(para, width=max_chars)
+    lines, width = [[]], 0
+    for item in items:
+        if item[0] == "newline":
+            lines.append([])
+            width = 0
+            continue
+        item_width = sum(piece[3] for piece in item[1])
+        if item[0] == "space" and not lines[-1]:
+            continue  # no leading spaces
+        if item[0] == "word" and lines[-1] and width + item_width > max_width:
+            lines.append([])
+            width = 0
+        lines[-1].extend(item[1])
+        width += item_width
+    for line in lines:  # drop trailing spaces
+        while line and line[-1][0] == "text" and line[-1][1].isspace():
+            line.pop()
+    return lines
 
-        for line in wrapped_lines:
-            line_w = fontBody.getlength(line)
-            line_x = (cardWidth - line_w) / 2
-            draw.text((line_x, current_y), line, font=fontBody, fill=config.TEXT_COLOR["body"])
-            current_y += lineHeight
 
-    ### 3. CREATE BACK CARD (if requested)
-    if backCardFlag:
-        if cardValueSuitFlag:
-            backCard = Image.open(config.BACK_PLAYING_PATH).convert("RGBA")
-        else:
-            backCard = Image.open(config.BACK_CHARACTER_PATH).convert("RGBA")
-        backCard = backCard.resize((cardWidth, cardHeight), Image.LANCZOS)
-        backCard.paste(borderImg, (0,0), mask=borderImg)
-        
-        combinedCard = Image.new("RGBA", (cardWidth * 2, cardHeight), (255, 255, 255, 255))
-        combinedCard.paste(faceCard, (0, 0), mask=faceCard)
-        combinedCard.paste(backCard, (cardWidth, 0), mask=backCard)
-    else:
-        combinedCard = Image.new("RGBA", (cardWidth, cardHeight), (255, 255, 255, 255))
-        combinedCard.paste(faceCard, (0, 0), mask=faceCard)
-
-    ### 4. RETURN RESULT
-    # Convert RGBA to RGB for PhotoImage compatibility
-    if combinedCard.mode == 'RGBA':
-        combinedCard = combinedCard.convert('RGB')
-    if return_pil:
-        return combinedCard
-    return ImageTk.PhotoImage(combinedCard)  # needs a running Tk root
+def _draw_description(face, draw, markup, top, max_width):
+    base_font, _ = _body_font(richtext.Style())
+    line_height = base_font.getbbox("Ay")[3] + 3
+    suit_size = int(config.FONT_SIZES["body"] * 0.8)
+    y = top
+    for line in _layout(markup, max_width, suit_size):
+        x = (face.width - sum(piece[3] for piece in line)) / 2
+        for kind, content, style, piece_width in line:
+            if kind == "suit":
+                icon = _suit_icon(richtext.SUITS.index(content), suit_size)
+                face.paste(icon, (int(x), int(y + (line_height - suit_size) / 2)), mask=icon)
+            else:
+                font, fake_bold = _body_font(style)
+                color = config.TEXT_COLORS.get(style.color, config.TEXT_COLOR["body"])
+                draw.text((x, y), content, font=font, fill=tuple(color),
+                          stroke_width=1 if fake_bold else 0, stroke_fill=tuple(color))
+            x += piece_width
+        y += line_height

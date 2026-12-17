@@ -3,7 +3,7 @@
 Created on first run, next to the script (or next to the exe when packaged with PyInstaller):
 
     data/
-        cards.db      collections and cards
+        cards.db      collections, cards and app settings
         artwork/      copies of imported artwork, referenced from cards.db by file name
 
 No GUI code here.
@@ -16,8 +16,44 @@ import uuid
 from dataclasses import dataclass, fields
 from pathlib import Path
 
+from card_model import Card
+
 SCHEMA_VERSION = 1
 _ARTWORK_PREFIX = re.compile(r"^[0-9a-f]{8}-")  # random prefix added to imported artwork names
+CARD_COLUMNS = [f.name for f in fields(Card) if f.name != "id"]
+
+_SCHEMA = """
+BEGIN;
+CREATE TABLE collections (
+    id         INTEGER PRIMARY KEY,
+    name       TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE cards (
+    id            INTEGER PRIMARY KEY,
+    collection_id INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+    kind          TEXT NOT NULL CHECK (kind IN ('standard', 'character')),
+    title         TEXT NOT NULL,
+    value         TEXT,
+    suit          INTEGER CHECK (suit BETWEEN 0 AND 3),
+    health        INTEGER CHECK (health BETWEEN 1 AND 20),
+    border_color  TEXT NOT NULL,
+    art_file      TEXT,                       -- NULL = built-in default artwork
+    subtitle      TEXT NOT NULL DEFAULT '',
+    description   TEXT NOT NULL DEFAULT '',   -- rich text markup (richtext.py)
+    created_at    TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at    TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CHECK ((kind = 'standard' AND value IS NOT NULL AND suit IS NOT NULL AND health IS NULL)
+        OR (kind = 'character' AND health IS NOT NULL AND value IS NULL AND suit IS NULL))
+);
+CREATE INDEX cards_collection ON cards(collection_id);
+CREATE TABLE settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT
+);
+PRAGMA user_version = 1;
+COMMIT;
+"""
 
 
 def default_data_dir() -> Path:
@@ -35,25 +71,6 @@ class Collection:
     name: str
 
 
-@dataclass
-class Card:
-    id: int | None = None
-    collection_id: int | None = None
-    card_type: int = 0
-    value: str = "Random"
-    suit: int = 0
-    title: str = "New card"
-    subtitle: str = ""
-    author: str = ""
-    description: str = ""
-    back_card: bool = True
-    art_file: str | None = None  # file name inside artwork/; None = default artwork
-    expansion_art_file: str | None = None  # file name inside artwork/; None = no expansion art
-
-
-CARD_COLUMNS = [f.name for f in fields(Card) if f.name != "id"]
-
-
 class CardStore:
     def __init__(self, data_dir: Path | None = None):
         self.data_dir = Path(data_dir) if data_dir else default_data_dir()
@@ -63,48 +80,12 @@ class CardStore:
         self._db = sqlite3.connect(self.db_path)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA foreign_keys = ON")
-        self._migrate()
+        if self._db.execute("PRAGMA user_version").fetchone()[0] < 1:
+            self._db.executescript(_SCHEMA)
+        # Future schema changes: check user_version and migrate here.
 
     def close(self):
         self._db.close()
-
-    def _migrate(self):
-        version = self._db.execute("PRAGMA user_version").fetchone()[0]
-        if version < 1:
-            self._db.executescript(
-                """
-                BEGIN;
-                CREATE TABLE collections (
-                    id         INTEGER PRIMARY KEY,
-                    name       TEXT NOT NULL,
-                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-                );
-                CREATE TABLE cards (
-                    id                 INTEGER PRIMARY KEY,
-                    collection_id      INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
-                    card_type          INTEGER NOT NULL,
-                    value              TEXT NOT NULL,
-                    suit               INTEGER NOT NULL,
-                    title              TEXT NOT NULL,
-                    subtitle           TEXT NOT NULL,
-                    author             TEXT NOT NULL,
-                    description        TEXT NOT NULL,
-                    back_card          INTEGER NOT NULL,
-                    art_file           TEXT,
-                    expansion_art_file TEXT,
-                    created_at         TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    updated_at         TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-                );
-                CREATE INDEX cards_collection ON cards(collection_id);
-                CREATE TABLE settings (
-                    key   TEXT PRIMARY KEY,
-                    value TEXT
-                );
-                PRAGMA user_version = 1;
-                COMMIT;
-                """
-            )
-        # Future schema changes: add `if version < 2:` blocks here.
 
     # ----- collections -----
     def collections(self) -> list[Collection]:
@@ -122,10 +103,8 @@ class CardStore:
 
     def delete_collection(self, collection_id: int):
         """Delete the collection, its cards, and artwork no other card uses."""
-        rows = self._db.execute(
-            "SELECT art_file, expansion_art_file FROM cards WHERE collection_id = ?", (collection_id,)
-        )
-        files = {name for row in rows for name in row if name}
+        rows = self._db.execute("SELECT art_file FROM cards WHERE collection_id = ?", (collection_id,))
+        files = {row["art_file"] for row in rows}
         with self._db:
             self._db.execute("DELETE FROM collections WHERE id = ?", (collection_id,))
         self._remove_unused_artwork(files)
@@ -139,22 +118,8 @@ class CardStore:
         row = self._db.execute("SELECT * FROM cards WHERE id = ?", (card_id,)).fetchone()
         return self._row_to_card(row) if row else None
 
-    def last_opened_card_id(self) -> int | None:
-        """Card that was open when the app was last used, if it still exists."""
-        row = self._db.execute(
-            "SELECT c.id FROM settings s JOIN cards c ON c.id = CAST(s.value AS INTEGER) WHERE s.key = 'last_card_id'"
-        ).fetchone()
-        return row["id"] if row else None
-
-    def set_last_opened_card_id(self, card_id: int | None):
-        with self._db:
-            self._db.execute(
-                "INSERT INTO settings (key, value) VALUES ('last_card_id', ?) "
-                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                (card_id,),
-            )
-
     def create_card(self, card: Card) -> Card:
+        card = card.normalized()
         placeholders = ", ".join("?" * len(CARD_COLUMNS))
         with self._db:
             cursor = self._db.execute(
@@ -166,6 +131,7 @@ class CardStore:
 
     def update_card(self, card: Card):
         """Save `card`; artwork it no longer uses is deleted if no other card uses it."""
+        card = card.normalized()
         old = self.get_card(card.id)
         assignments = ", ".join(f"{column} = ?" for column in CARD_COLUMNS)
         with self._db:
@@ -174,14 +140,31 @@ class CardStore:
                 [getattr(card, column) for column in CARD_COLUMNS] + [card.id],
             )
         if old:
-            self._remove_unused_artwork({old.art_file, old.expansion_art_file})
+            self._remove_unused_artwork({old.art_file})
 
     def delete_card(self, card_id: int):
         old = self.get_card(card_id)
         with self._db:
             self._db.execute("DELETE FROM cards WHERE id = ?", (card_id,))
         if old:
-            self._remove_unused_artwork({old.art_file, old.expansion_art_file})
+            self._remove_unused_artwork({old.art_file})
+
+    # ----- settings -----
+    def get_setting(self, key: str, default: str | None = None) -> str | None:
+        row = self._db.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+        return row["value"] if row else default
+
+    def set_setting(self, key: str, value):
+        with self._db:
+            self._db.execute(
+                "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (key, None if value is None else str(value)),
+            )
+
+    def last_opened_card_id(self) -> int | None:
+        """Card that was open when the app was last used, if it still exists."""
+        value = self.get_setting("last_card_id")
+        return int(value) if value and value.isdigit() and self.get_card(int(value)) else None
 
     # ----- artwork -----
     def import_artwork(self, source: str | Path) -> str:
@@ -211,14 +194,10 @@ class CardStore:
         for name in file_names:
             if not name:
                 continue
-            in_use = self._db.execute(
-                "SELECT 1 FROM cards WHERE art_file = ? OR expansion_art_file = ? LIMIT 1", (name, name)
-            ).fetchone()
+            in_use = self._db.execute("SELECT 1 FROM cards WHERE art_file = ? LIMIT 1", (name,)).fetchone()
             if not in_use:
                 (self.artwork_dir / name).unlink(missing_ok=True)
 
     @staticmethod
     def _row_to_card(row) -> Card:
-        values = {column: row[column] for column in CARD_COLUMNS}
-        values["back_card"] = bool(values["back_card"])
-        return Card(id=row["id"], **values)
+        return Card(id=row["id"], **{column: row[column] for column in CARD_COLUMNS})

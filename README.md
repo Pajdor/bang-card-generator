@@ -1,36 +1,55 @@
 # Bang! Card Generator
 
-A desktop GUI application for creating **custom Bang! card game cards** with accurate physical dimensions and print-ready output. The tool lets you design action, item, and character cards using your own artwork, titles, descriptions, and expansion icons, with a live preview and export at a fixed DPI.
+A desktop GUI application for creating **custom Bang! card game cards** with accurate physical dimensions and print-ready output. Design standard and character cards with your own artwork, titles and rich-text descriptions, organize them in collections, and export print-ready images at a fixed DPI.
 
-Built with **Python**, **Tkinter**, and **Pillow (PIL)**.
+Built with **Python**, **CustomTkinter**, **Pillow (PIL)** and **SQLite**.
 
 ---
 
 ## Features
 
-- Supports multiple card types:
-  - Action cards
-  - Blue item cards
-  - Green item cards
-  - Character cards (3–6 lives)
-- Import main artwork and optional expansion artwork
-- Card value & suit selection (or random)
-- Title, subtitle, author, and wrapped description text
+- Two kinds of cards:
+  - **Standard cards**: value & suit
+  - **Character cards**: health from 1 to 20, shown as bullets
+- Every card has a title, artwork and border color (brown, blue, green, olive);
+  subtitle and description are optional
+- Rich-text descriptions: bold, italic, colored text and inline suit symbols
+- Cards are saved in collections (SQLite) and autosaved while editing
 - Optional vignette effect on artwork
 - Automatic live preview while editing
-- Print-ready export at configurable DPI (default: 300 DPI)
-- Optional card back generation
+- Print-ready export at configurable DPI (default: 300 DPI), optionally with the card back
 - Centralized configuration via `config.py`
+
+---
+
+## Card Structure
+
+| Field | Standard card | Character card |
+|---|---|---|
+| Title | required | required |
+| Artwork | required (built-in default until you import one) | required |
+| Border color | required (preset) | required (preset) |
+| Value & suit | required | — |
+| Health (1–20) | — | required |
+| Subtitle | optional | optional |
+| Description (rich text) | optional | optional |
+
+"Include card back" is an export option for all cards, not part of a card.
+
+Descriptions are stored as simple markup, which you can also type directly:
+`[b]bold[/b]`, `[i]italic[/i]`, `[color=red]red[/color]`, `[hearts]` `[diamonds]` `[clubs]` `[spades]`,
+and `[[` for a literal `[`. Text colors are defined in `config.TEXT_COLORS`.
 
 ---
 
 ## Requirements
 
-- Python **3.10+** recommended
-- Required Python packages:
+- Python **3.10+**
+- Required Python packages (install into a virtual environment):
 
 ```bash
-pip install pillow
+python -m venv .venv
+.venv/Scripts/python -m pip install -r requirements.txt
 ```
 
 Tkinter is included with most standard Python installations.
@@ -51,18 +70,13 @@ python bang_card_generator.py
 
 ## How It Works
 
-1. Choose a **card type** (action, item, or character)
-2. Import **main artwork** (PNG or JPG)
-3. Optionally import **expansion artwork**
-4. Set **card value & suit** (if applicable)
-5. Enter:
-   - Title
-   - Subtitle (optional)
-   - Author (optional)
-   - Description (auto-wrapped)
-6. Enable or disable **card back** generation
-7. Preview updates automatically
-8. Export the final card as **PNG or JPG**
+1. Create a **collection** and add a card (or a character card) to it
+2. Choose **Standard** or **Character**
+3. Set **value & suit** (standard) or **health** (character)
+4. Pick a **border color** and import **artwork** (PNG or JPG)
+5. Enter the **title**, and optionally a **subtitle** and a formatted **description**
+6. Preview updates automatically and every change is saved
+7. Export the final card as **PNG or JPG**, with or without the **card back**
 
 Exported images are saved with the configured DPI for printing.
 
@@ -94,11 +108,12 @@ All visual and layout settings are centralized:
 
 - Card dimensions (mm)
 - DPI
-- Font paths & sizes
-- Text colors
-- Template paths
+- Font paths & sizes (including optional bold fonts for descriptions)
+- Text colors, and the colors available in descriptions (`TEXT_COLORS`)
+- Border template and border color presets (`BORDER_COLORS`)
+- Health bullet image, position and column wrapping
 - Suit icons
-- Borders & card backs
+- Card backs
 - Vignette settings
 - Default artwork path
 
@@ -112,7 +127,7 @@ You can edit the config with the **Edit config** button and apply changes live w
 Cards are saved in **collections**, shown in the left sidebar:
 
 - **+ New** creates a collection; **+** next to a collection adds a card to it
-- **⋯** next to a collection: add card, rename, delete
+- **⋯** next to a collection: add card, add character card, rename, delete
 - Right-click a card: duplicate, delete
 - Selecting a card loads it into the editor; every change is **saved automatically**
 - The last opened card is reopened on the next start
@@ -131,36 +146,22 @@ back up the whole `data/` folder to back up your cards. `data/` is ignored by gi
 
 ---
 
-## Project Structure (Typical)
+## Project Structure
 
 ```
-project/
-├── main.py
-├── config.py
-├── README.md
-├── resources/
-    ├──templates/
-    │   ├── action.png
-    │   ├── blue.png
-    │   ├── green.png
-    │   └── character_*.png
-    ├── suits/
-    │   ├── hearts.png
-    │   ├── clubs.png
-    │   ├── diamonds.png
-    │   └── spades.png
-    ├── fonts/
-    │   ├── title.ttf
-    │   ├── subtitle.ttf
-    │   └── body.ttf
-    ├── borders/
-    │   └── border.png
-    └── backs/
-        ├── back_playing.png
-        └── back_character.png
+bang_card_generator.py   app window (CustomTkinter)
+rich_text_editor.py      description editor widget
+card_model.py            card data structure
+card_renderer.py         draws cards with Pillow (no GUI code)
+richtext.py              description markup format
+storage.py               SQLite collections/cards + artwork files
+config.py                visual and layout settings
+resources/
+├── templates/   card border templates (1_blue_item.png is recolored for every border color)
+├── suits/       hearts, clubs, diamonds, spades
+├── fonts/       title.ttf, subtitle.ttf, body.ttf
+└── misc/        border, card backs, default artwork, health bullet
 ```
-
-Paths may vary depending on your setup.
 
 ---
 
@@ -169,7 +170,8 @@ Paths may vary depending on your setup.
 - The preview is **scaled down** for screen display; exports are full resolution
 - Use high-resolution artwork for best print quality
 - Text wrapping is calculated dynamically based on font metrics
-- Card back type is selected automatically based on card type
+- Card back type is selected automatically: playing back for standard cards, character back for character cards
+- Long titles shrink automatically to fit the card
 
 ---
 

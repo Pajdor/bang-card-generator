@@ -1,5 +1,6 @@
 import importlib
 import os
+import random
 import subprocess
 import sys
 import tkinter as tk
@@ -12,27 +13,20 @@ import customtkinter as ctk
 from PIL import Image
 
 import config
+from card_model import CHARACTER, MAX_HEALTH, MIN_HEALTH, STANDARD, SUIT_COUNT, VALUES, Card
 from card_renderer import generate_card
-from storage import Card, CardStore
+from rich_text_editor import RichTextEditor
+from storage import CardStore
 
 # ---------- GUI logic ----------
 # README / config buttons. Hidden in the PyInstaller exe (sys.frozen), which runs from a temp
 # folder without README.md or an editable config.py.
 SHOW_DEV_TOOLS = not getattr(sys, "frozen", False)
 
-CARD_TYPES = [
-    ("Action", 0),
-    ("Blue item", 1),
-    ("Green item", 2),
-    ("Character (3 lives)", 3),
-    ("Character (4 lives)", 4),
-    ("Character (5 lives)", 5),
-    ("Character (6 lives)", 6),
-]
-CARD_VALUES = ["Random", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A"]
-PLAYING_CARD_TYPES = (0, 1, 2)  # card types that show a value and suit
+KIND_LABELS = {STANDARD: "Standard", CHARACTER: "Character"}
 PREVIEW_HEIGHT = 460  # on-screen preview height in px; exports are always full resolution
-FIELD_WIDTH = 260
+FIELD_WIDTH = 280
+SETTINGS_WIDTH = 250  # fixed, so the window doesn't change width when switching card kind
 SIDEBAR_WIDTH = 230
 SIDEBAR_NAME_CHARS = 24  # longer collection/card names are shortened with "…" in the sidebar
 AUTOSAVE_DELAY_MS = 400
@@ -40,18 +34,20 @@ MUTED_TEXT = ("gray40", "gray65")
 OUTLINE_TEXT = ("gray20", "gray85")
 HOVER_COLOR = ("gray80", "gray25")
 DARK_TEXT = ("gray10", "gray10")
+ERROR_TEXT = ("#c62828", "#ef5350")
+UNSELECTED_BORDER = ("gray75", "gray30")
 IMAGE_FILETYPES = [
     ("All supported files", "*.png *.jpg"),
     ("PNG files", "*.png"),
     ("JPG files", "*.jpg"),
     ("All files", "*.*"),
 ]
-NO_ART_TEXT = "No artwork selected"
-NO_EXPANSION_TEXT = "No expansion art (optional)"
+SCRATCH_CARD = Card(title="Bang!", value="A", suit=0, description="Description text goes here.")
 
 store = CardStore()
 state = SimpleNamespace(
     card_id=None,  # card being edited; None = unsaved scratch card
+    collection_id=None,  # collection of the card being edited
     loading=False,  # True while a card is loaded into the editor (suppresses autosave)
     save_job=None,  # pending autosave (tk `after` id)
     expanded=set(),  # ids of expanded collections in the sidebar
@@ -59,19 +55,30 @@ state = SimpleNamespace(
 )
 
 
-def choose_file(selectedPath):
-    file_path = filedialog.askopenfilename(title="Select a file", filetypes=IMAGE_FILETYPES)
+def choose_artwork():
+    file_path = filedialog.askopenfilename(title="Select artwork", filetypes=IMAGE_FILETYPES)
     if file_path:
-        selectedPath.set(file_path)
+        art_path_var.set(file_path)
+
+
+def editor_card() -> Card:
+    """The card as currently shown in the editor."""
+    return Card(
+        id=state.card_id,
+        collection_id=state.collection_id,
+        kind=kind_var.get(),
+        title=title_entry.get(),
+        value=value_var.get(),
+        suit=suit_var.get(),
+        health=health_var.get(),
+        border_color=border_var.get(),
+        subtitle=subtitle_entry.get(),
+        description=description_editor.get_markup(),
+    ).normalized()
 
 
 def render_card():
-    return generate_card(
-        cardTypeGUI.get(), selectedArtPath.get(), cardValueGUI.get(), cardSuitGUI.get(),
-        titleGUI.get(), subtitleGUI.get(), authorGUI.get(), descripGUI.get("1.0", "end-1c"),
-        backCardFlagGUI.get(), selectedExpansionArtPath.get(),
-        return_pil=True,
-    )
+    return generate_card(editor_card(), art_path_var.get(), include_back=include_back_var.get())
 
 
 def update_image():
@@ -86,6 +93,10 @@ def update_image():
 
 
 def save_image():
+    problems = editor_card().problems()
+    if problems:
+        messagebox.showwarning("Card incomplete", "\n".join(problems))
+        return
     file_path = filedialog.asksaveasfilename(
         defaultextension=".png",
         filetypes=[("PNG files", "*.png"), ("JPG files", "*.jpg"), ("All files", "*.*")],
@@ -95,22 +106,50 @@ def save_image():
     render_card().save(file_path, dpi=(config.DPI, config.DPI))
 
 
-def toggle_value_suit_visibility(*_):
-    state_name = "normal" if cardTypeGUI.get() in PLAYING_CARD_TYPES else "disabled"
-    card_value.configure(state=state_name)
-    for button in suit_buttons:
-        button.configure(state=state_name)
+def show_kind_sections(*_):
+    """Standard cards show value & suit, character cards show health."""
+    is_standard = kind_var.get() == STANDARD
+    kind_selector.set(KIND_LABELS[kind_var.get()])
+    (health_panel if is_standard else value_panel).pack_forget()
+    (value_panel if is_standard else health_panel).pack(fill="x", pady=(0, 12), before=border_panel)
+
+
+def on_kind_selected(label):
+    kind = next(k for k, text in KIND_LABELS.items() if text == label)
+    old_kind = kind_var.get()
+    if kind == old_kind:
+        return
+    if border_var.get() == config.DEFAULT_BORDER_COLOR.get(old_kind):  # still the default color -> follow the kind
+        border_var.set(config.DEFAULT_BORDER_COLOR.get(kind, border_var.get()))
+    kind_var.set(kind)
 
 
 def highlight_selected_suit(*_):
     selected_color = ctk.ThemeManager.theme["CTkButton"]["fg_color"]
     for index, button in enumerate(suit_buttons):
-        button.configure(border_color=selected_color if index == cardSuitGUI.get() else ("gray75", "gray30"))
+        button.configure(border_color=selected_color if index == suit_var.get() else UNSELECTED_BORDER)
 
 
-def show_file_name(path_var, label, empty_text):
-    path = path_var.get()
-    label.configure(text=store.display_name(path) if path else empty_text)
+def highlight_selected_border(*_):
+    for name, button in border_buttons.items():
+        button.configure(border_color=OUTLINE_TEXT if name == border_var.get() else UNSELECTED_BORDER)
+    border_name.configure(text=border_var.get().capitalize())
+
+
+def show_health(*_):
+    health_label.configure(text=str(health_var.get()))
+
+
+def show_art_name(*_):
+    path = art_path_var.get()
+    is_default = Path(path).resolve() == Path(config.DEFAULT_ART_PATH).resolve()
+    art_name.configure(text="Default artwork" if is_default else store.display_name(path))
+
+
+def show_title_problem(*_):
+    missing = not title_entry.get().strip()
+    title_entry.configure(border_color=ERROR_TEXT if missing else ctk.ThemeManager.theme["CTkEntry"]["border_color"])
+    title_hint.configure(text="Title is required" if missing else "")
 
 
 def open_readme():
@@ -143,6 +182,7 @@ def on_edit(*_):
     """Any change in the editor: refresh the preview and autosave the selected card."""
     if state.loading:
         return
+    show_title_problem()
     update_image()
     if state.card_id is not None:
         cancel_autosave()
@@ -156,10 +196,10 @@ def cancel_autosave():
         state.save_job = None
 
 
-def artwork_file_for(path_var, default_path):
-    """Stored artwork file name for the path in `path_var`, copying new images into the data folder."""
-    path = path_var.get()
-    if not path or (default_path and Path(path).resolve() == Path(default_path).resolve()):
+def stored_art_file():
+    """Stored artwork file name for the editor's artwork, copying new images into the data folder."""
+    path = art_path_var.get()
+    if Path(path).resolve() == Path(config.DEFAULT_ART_PATH).resolve():
         return None
     stored = store.stored_artwork_name(path)
     if stored:
@@ -167,7 +207,7 @@ def artwork_file_for(path_var, default_path):
     name = store.import_artwork(path)
     state.loading = True  # point the editor at the copy without triggering another save
     try:
-        path_var.set(str(store.artwork_path(name)))
+        art_path_var.set(str(store.artwork_path(name)))
     finally:
         state.loading = False
     return name
@@ -176,45 +216,37 @@ def artwork_file_for(path_var, default_path):
 def save_now():
     """Write the editor's contents to the selected card (if any)."""
     cancel_autosave()
-    if state.card_id is None:
+    if state.card_id is None or store.get_card(state.card_id) is None:
         return
-    card = store.get_card(state.card_id)
-    if card is None:
-        return
-    card.card_type = cardTypeGUI.get()
-    card.value = cardValueGUI.get()
-    card.suit = cardSuitGUI.get()
-    card.title = titleGUI.get()
-    card.subtitle = subtitleGUI.get()
-    card.author = authorGUI.get()
-    card.description = descripGUI.get("1.0", "end-1c")
-    card.back_card = backCardFlagGUI.get()
-    card.art_file = artwork_file_for(selectedArtPath, config.DEFAULT_ART_PATH)
-    card.expansion_art_file = artwork_file_for(selectedExpansionArtPath, None)
+    card = editor_card()
+    card.art_file = stored_art_file()
     store.update_card(card)
     if card.id in state.card_buttons:
         state.card_buttons[card.id].configure(text=card_label(card))
-    set_status(f"All changes saved to {store.db_path.name}")
+    set_status("Not complete: " + " ".join(card.problems()) if card.problems()
+               else f"All changes saved to {store.db_path.name}")
 
 
 def load_into_editor(card):
+    card = card.normalized()
     state.loading = True
     try:
-        cardTypeGUI.set(card.card_type)
-        cardValueGUI.set(card.value)
-        cardSuitGUI.set(card.suit)
-        for entry, text in ((titleGUI, card.title), (subtitleGUI, card.subtitle), (authorGUI, card.author)):
+        kind_var.set(card.kind)
+        border_var.set(card.border_color)
+        if card.value is not None:  # keep the other kind's last values in the editor
+            value_var.set(card.value)
+            suit_var.set(card.suit)
+        if card.health is not None:
+            health_var.set(card.health)
+        for entry, text in ((title_entry, card.title), (subtitle_entry, card.subtitle)):
             entry.delete(0, "end")
             entry.insert(0, text)
-        descripGUI.delete("1.0", "end")
-        descripGUI.insert("1.0", card.description)
-        backCardFlagGUI.set(card.back_card)
+        description_editor.set_markup(card.description)
         art = store.artwork_path(card.art_file) if card.art_file else None
-        selectedArtPath.set(str(art if art and art.exists() else config.DEFAULT_ART_PATH))
-        expansion = store.artwork_path(card.expansion_art_file) if card.expansion_art_file else None
-        selectedExpansionArtPath.set(str(expansion) if expansion and expansion.exists() else "")
+        art_path_var.set(str(art if art and art.exists() else config.DEFAULT_ART_PATH))
     finally:
         state.loading = False
+    show_title_problem()
     update_image()
 
 
@@ -237,8 +269,8 @@ def select_card(card_id):
     card = store.get_card(card_id)
     if card is None:
         return
-    state.card_id = card.id
-    store.set_last_opened_card_id(card.id)
+    state.card_id, state.collection_id = card.id, card.collection_id
+    store.set_setting("last_card_id", card.id)
     state.expanded.add(card.collection_id)
     load_into_editor(card)
     refresh_sidebar()
@@ -247,14 +279,15 @@ def select_card(card_id):
 
 def deselect_card(message):
     cancel_autosave()
-    state.card_id = None
+    state.card_id = state.collection_id = None
     set_status(message)
 
 
-def new_card(collection_id):
+def new_card(collection_id, kind=STANDARD):
     save_now()
-    card = store.create_card(Card(collection_id=collection_id))
-    select_card(card.id)
+    card = Card(collection_id=collection_id, kind=kind, value=random.choice(VALUES),
+                suit=random.randrange(SUIT_COUNT), border_color=config.DEFAULT_BORDER_COLOR.get(kind, "brown"))
+    select_card(store.create_card(card).id)
 
 
 def duplicate_card(card_id):
@@ -319,6 +352,7 @@ def popup_menu(items, x, y):
 def collection_menu_items(collection):
     return [
         ("Add card", lambda: new_card(collection.id)),
+        ("Add character card", lambda: new_card(collection.id, CHARACTER)),
         ("Rename…", lambda: rename_collection(collection)),
         ("Delete collection…", lambda: delete_collection(collection)),
     ]
@@ -334,6 +368,7 @@ def refresh_sidebar():
             collections_list, text="No collections yet.\nClick “+ New” to create one.",
             text_color=MUTED_TEXT, justify="left", anchor="w",
         ).pack(fill="x", padx=4, pady=8)
+    icon_font = ctk.CTkFont(size=17, weight="bold")
     for collection in collections:
         is_open = collection.id in state.expanded
         row = ctk.CTkFrame(collections_list, fg_color="transparent")
@@ -343,7 +378,6 @@ def refresh_sidebar():
             font=ctk.CTkFont(weight="bold"), fg_color="transparent", text_color=OUTLINE_TEXT,
             hover_color=HOVER_COLOR, command=lambda c=collection: toggle_collection(c.id),
         ).pack(side="left", fill="x", expand=True)
-        icon_font = ctk.CTkFont(size=17, weight="bold")
         more = ctk.CTkButton(row, text="⋯", width=28, height=28, font=icon_font, fg_color="transparent",
                              text_color=OUTLINE_TEXT, hover_color=HOVER_COLOR)
         more.configure(command=lambda c=collection, b=more: popup_menu(
@@ -360,8 +394,9 @@ def refresh_sidebar():
                          anchor="w").pack(fill="x", padx=(26, 0))
         for card in cards:
             selected = card.id == state.card_id
+            prefix = "♟ " if card.kind == CHARACTER else ""
             button = ctk.CTkButton(
-                collections_list, text=card_label(card), anchor="w", height=28,
+                collections_list, text=prefix + card_label(card), anchor="w", height=28,
                 fg_color=ctk.ThemeManager.theme["CTkButton"]["fg_color"] if selected else "transparent",
                 text_color=DARK_TEXT if selected else OUTLINE_TEXT, hover_color=None if selected else HOVER_COLOR,
                 command=lambda i=card.id: select_card(i),
@@ -394,10 +429,9 @@ def section(parent, title):
     return body
 
 
-def labeled_entry(parent, label, default):
+def labeled_entry(parent, label):
     ctk.CTkLabel(parent, text=label, anchor="w").pack(fill="x", pady=(4, 0))
     entry = ctk.CTkEntry(parent, width=FIELD_WIDTH)
-    entry.insert(0, default)
     entry.pack(fill="x")
     return entry
 
@@ -409,11 +443,15 @@ def outline_button(parent, text, command, **kwargs):
     )
 
 
+def hex_color(rgb):
+    return "#%02x%02x%02x" % tuple(rgb[:3])
+
+
 # ---------- GUI ----------
 ctk.set_appearance_mode("system")
 ctk.set_default_color_theme("gold")
 # The gold theme's light text is hard to read on gold buttons; use dark text instead.
-for themed_widget in ("CTkButton", "CTkOptionMenu"):
+for themed_widget in ("CTkButton", "CTkOptionMenu", "CTkSegmentedButton"):
     ctk.ThemeManager.theme[themed_widget]["text_color"] = list(DARK_TEXT)
 
 root = ctk.CTk()
@@ -440,67 +478,92 @@ outline_button(sidebar, "Open data folder", open_data_folder, height=28).pack(fi
 
 settings_column = ctk.CTkFrame(root, fg_color="transparent")
 settings_column.grid(row=0, column=1, sticky="n", padx=8, pady=16)
+ctk.CTkFrame(settings_column, width=SETTINGS_WIDTH, height=0, fg_color="transparent").pack()  # width strut
 text_column = ctk.CTkFrame(root, fg_color="transparent")
 text_column.grid(row=0, column=2, sticky="n", padx=8, pady=16)
 
-# Card type
-type_section = section(settings_column, "Card type")
-cardTypeGUI = tk.IntVar(value=0)
-for label, value in CARD_TYPES:
-    ctk.CTkRadioButton(type_section, text=label, variable=cardTypeGUI, value=value).pack(anchor="w", pady=3)
+# Card kind
+kind_section = section(settings_column, "Card")
+kind_var = tk.StringVar(value=STANDARD)
+kind_selector = ctk.CTkSegmentedButton(kind_section, values=list(KIND_LABELS.values()), command=on_kind_selected)
+kind_selector.pack(fill="x")
 
-# Value & suit
+# Value & suit (standard cards)
 value_section = section(settings_column, "Value & suit")
-cardValueGUI = tk.StringVar(value="Random")
-card_value = ctk.CTkOptionMenu(value_section, values=CARD_VALUES, variable=cardValueGUI, command=on_edit)
-card_value.pack(fill="x")
+value_panel = value_section.master
+value_row = ctk.CTkFrame(value_section, fg_color="transparent")
+value_row.pack(fill="x")
+value_var = tk.StringVar(value="A")
+ctk.CTkOptionMenu(value_row, values=list(VALUES), variable=value_var, width=150).pack(side="left")
+outline_button(value_row, "Random", lambda: value_var.set(random.choice(VALUES)), width=70).pack(side="right")
 suits_row = ctk.CTkFrame(value_section, fg_color="transparent")
 suits_row.pack(anchor="w", pady=(10, 0))
-cardSuitGUI = tk.IntVar(value=0)
+suit_var = tk.IntVar(value=0)
 suit_buttons = []
 for index in sorted(config.SUITS):  # 0 hearts, 1 clubs, 2 diamonds, 3 spades
     with Image.open(config.SUITS[index]) as suit_img:
         icon = ctk.CTkImage(suit_img.convert("RGBA"), size=(26, 26))
     button = ctk.CTkButton(
         suits_row, image=icon, text="", width=46, height=46, corner_radius=8, border_width=2,
-        fg_color="transparent", hover_color=HOVER_COLOR,
-        command=lambda i=index: cardSuitGUI.set(i),
+        fg_color="transparent", hover_color=HOVER_COLOR, command=lambda i=index: suit_var.set(i),
     )
     button.pack(side="left", padx=(0, 8))
     suit_buttons.append(button)
 
+# Health (character cards)
+health_section = section(settings_column, "Health")
+health_panel = health_section.master
+health_var = tk.IntVar(value=4)
+health_row = ctk.CTkFrame(health_section, fg_color="transparent")
+health_row.pack(fill="x")
+ctk.CTkSlider(health_row, from_=MIN_HEALTH, to=MAX_HEALTH, number_of_steps=MAX_HEALTH - MIN_HEALTH,
+              variable=health_var, width=170).pack(side="left", pady=8)
+health_label = ctk.CTkLabel(health_row, text="", font=ctk.CTkFont(size=15, weight="bold"), width=30)
+health_label.pack(side="right")
+
+# Border color
+border_section = section(settings_column, "Border color")
+border_panel = border_section.master
+border_var = tk.StringVar(value=config.DEFAULT_BORDER_COLOR[STANDARD])
+border_row = ctk.CTkFrame(border_section, fg_color="transparent")
+border_row.pack(anchor="w")
+border_buttons = {}
+for name, rgb in config.BORDER_COLORS.items():
+    swatch = ctk.CTkButton(border_row, text="", width=40, height=30, corner_radius=8, border_width=3,
+                           fg_color=hex_color(rgb), hover_color=hex_color(rgb),
+                           command=lambda n=name: border_var.set(n))
+    swatch.pack(side="left", padx=(0, 8))
+    border_buttons[name] = swatch
+border_name = ctk.CTkLabel(border_section, text="", text_color=MUTED_TEXT, anchor="w")
+border_name.pack(fill="x", pady=(4, 0))
+
 # Artwork
 art_section = section(settings_column, "Artwork")
-selectedArtPath = tk.StringVar(value=str(config.DEFAULT_ART_PATH))
-ctk.CTkButton(art_section, text="Import artwork…", command=lambda: choose_file(selectedArtPath)).pack(fill="x")
+art_path_var = tk.StringVar(value=str(config.DEFAULT_ART_PATH))
+art_row = ctk.CTkFrame(art_section, fg_color="transparent")
+art_row.pack(fill="x")
+ctk.CTkButton(art_row, text="Import artwork…", command=choose_artwork).pack(side="left", fill="x", expand=True)
+outline_button(art_row, "↺", lambda: art_path_var.set(str(config.DEFAULT_ART_PATH)), width=32).pack(
+    side="left", padx=(6, 0))
 art_name = ctk.CTkLabel(art_section, text="", text_color=MUTED_TEXT, anchor="w", wraplength=220, justify="left")
-art_name.pack(fill="x", pady=(2, 8))
-
-selectedExpansionArtPath = tk.StringVar(value="")
-expansion_row = ctk.CTkFrame(art_section, fg_color="transparent")
-expansion_row.pack(fill="x")
-ctk.CTkButton(
-    expansion_row, text="Import expansion art…", command=lambda: choose_file(selectedExpansionArtPath)
-).pack(side="left", fill="x", expand=True)
-outline_button(expansion_row, "✕", lambda: selectedExpansionArtPath.set(""), width=32).pack(side="left", padx=(6, 0))
-expansion_name = ctk.CTkLabel(art_section, text="", text_color=MUTED_TEXT, anchor="w", wraplength=220, justify="left")
-expansion_name.pack(fill="x", pady=(2, 0))
+art_name.pack(fill="x", pady=(2, 0))
 
 # Text
 text_section = section(text_column, "Text")
-titleGUI = labeled_entry(text_section, "Title", "Bang")
-subtitleGUI = labeled_entry(text_section, "Subtitle (optional)", "Subtitle")
-authorGUI = labeled_entry(text_section, "Author (optional)", "Author")
-ctk.CTkLabel(text_section, text="Description", anchor="w").pack(fill="x", pady=(4, 0))
-descripGUI = ctk.CTkTextbox(text_section, width=FIELD_WIDTH, height=130, wrap="word", border_width=2)
-descripGUI.insert("1.0", "Description text goes here.")
-descripGUI.pack(fill="x")
+title_entry = labeled_entry(text_section, "Title")
+title_hint = ctk.CTkLabel(text_section, text="", text_color=ERROR_TEXT, anchor="w", height=14,
+                          font=ctk.CTkFont(size=11))
+title_hint.pack(fill="x")
+subtitle_entry = labeled_entry(text_section, "Subtitle (optional)")
+ctk.CTkLabel(text_section, text="Description (optional)", anchor="w").pack(fill="x", pady=(8, 0))
+description_editor = RichTextEditor(text_section, on_change=on_edit, width=FIELD_WIDTH, height=150)
+description_editor.pack(fill="x")
 
 # Export
 export_section = section(text_column, "Export")
-backCardFlagGUI = tk.BooleanVar(value=True)
+include_back_var = tk.BooleanVar(value=store.get_setting("include_back", "1") == "1")
 ctk.CTkSwitch(
-    export_section, text="Include card back", variable=backCardFlagGUI, onvalue=True, offvalue=False
+    export_section, text="Include card back", variable=include_back_var, onvalue=True, offvalue=False
 ).pack(anchor="w")
 ctk.CTkButton(
     export_section, text="Export card…", height=40, font=ctk.CTkFont(size=14, weight="bold"), command=save_image
@@ -532,30 +595,32 @@ preview_info.pack(side="right")
 preview_label = ctk.CTkLabel(preview_frame, text="")
 preview_label.pack(expand=True)
 
-# Initial state
-show_file_name(selectedArtPath, art_name, NO_ART_TEXT)
-show_file_name(selectedExpansionArtPath, expansion_name, NO_EXPANSION_TEXT)
-highlight_selected_suit()
-toggle_value_suit_visibility()
-update_image()
-set_status("Unsaved scratch card. Create or select a card to save your work.")
-refresh_sidebar()
-
+# Display-only reactions (run even while a card is loading)
+kind_var.trace_add("write", show_kind_sections)
+suit_var.trace_add("write", highlight_selected_suit)
+border_var.trace_add("write", highlight_selected_border)
+health_var.trace_add("write", show_health)
+art_path_var.trace_add("write", show_art_name)
 # Editor changes -> preview + autosave
-for entry in (titleGUI, subtitleGUI, authorGUI, descripGUI):
+for entry in (title_entry, subtitle_entry):
     entry.bind("<KeyRelease>", on_edit)
-for variable in (cardSuitGUI, cardTypeGUI, backCardFlagGUI, selectedArtPath, selectedExpansionArtPath):
+for variable in (kind_var, value_var, suit_var, health_var, border_var, art_path_var):
     variable.trace_add("write", on_edit)
-cardSuitGUI.trace_add("write", highlight_selected_suit)
-cardTypeGUI.trace_add("write", toggle_value_suit_visibility)
-selectedArtPath.trace_add("write", lambda *args: show_file_name(selectedArtPath, art_name, NO_ART_TEXT))
-selectedExpansionArtPath.trace_add(
-    "write", lambda *args: show_file_name(selectedExpansionArtPath, expansion_name, NO_EXPANSION_TEXT)
-)
+include_back_var.trace_add("write", lambda *_: (store.set_setting("include_back", int(include_back_var.get())),
+                                                 update_image()))
 
+# Initial state: reopen the last card, or start with an unsaved scratch card
+refresh_sidebar()
+load_into_editor(SCRATCH_CARD)
+show_kind_sections()
+highlight_selected_suit()
+highlight_selected_border()
+show_health()
+show_art_name()
+set_status("Unsaved scratch card. Create or select a card to save your work.")
 last_card_id = store.last_opened_card_id()
 if last_card_id is not None:
-    select_card(last_card_id)  # reopen the card that was open last time
+    select_card(last_card_id)
 
 root.protocol("WM_DELETE_WINDOW", on_close)
 root.mainloop()

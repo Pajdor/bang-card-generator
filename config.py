@@ -1,7 +1,7 @@
 ### CONFIG FILE ###
 # Edit the parameters below to customize card generation.
 # 1) Save changes to config file.
-# 2) Menu -> Config -> Reload config to apply changes.
+# 2) Click "Reload config" in the app to apply changes.
 
 from pathlib import Path
 
@@ -13,13 +13,16 @@ DPI = 300
 CARD_WIDTH_MM = 56
 CARD_HEIGHT_MM = 87
 
-SCREEN_SIZE = (800, 600)  # Width, Height in pixels
-
 # Fonts
 FONTS = {
     "title": BASE_DIR / "resources" / "fonts" / "title.ttf",
     "subtitle": BASE_DIR / "resources" / "fonts" / "subtitle.ttf",
-    "body": BASE_DIR / "resources" / "fonts" / "body.ttf",
+    # Description (rich text). subtitle.ttf is Palatino Linotype Regular, body.ttf is Palatino Linotype Italic.
+    "body": BASE_DIR / "resources" / "fonts" / "subtitle.ttf",
+    "body_italic": BASE_DIR / "resources" / "fonts" / "body.ttf",
+    # Optional bold font files. None = fake bold by outlining the regular/italic font.
+    "body_bold": None,
+    "body_bold_italic": None,
 }
 
 FONT_SIZES = {
@@ -27,7 +30,6 @@ FONT_SIZES = {
     "subtitle": 32,
     "body": 36,
     "value": 50,
-    "author": 20,
 }
 
 TEXT_COLOR = {
@@ -35,20 +37,28 @@ TEXT_COLOR = {
     "subtitle": (0, 0, 0, 255),
     "body": (0, 0, 0, 255),
     "value": (0, 0, 0, 255),
-    "author": (0, 0, 0, 255),
 }
 
-# Paths to templates and suits
-TEMPLATES = {
-    0: BASE_DIR / "resources" / "templates" / "0_action.png",
-    1: BASE_DIR / "resources" / "templates" / "1_blue_item.png",
-    2: BASE_DIR / "resources" / "templates" / "2_green_item.png",
-    3: BASE_DIR / "resources" / "templates" / "3_character3.png",
-    4: BASE_DIR / "resources" / "templates" / "4_character4.png",
-    5: BASE_DIR / "resources" / "templates" / "5_character5.png",
-    6: BASE_DIR / "resources" / "templates" / "6_character6.png",
+# Colors available in descriptions: [color=red]...[/color]
+TEXT_COLORS = {
+    "red": (178, 34, 34),
+    "blue": (33, 82, 160),
+    "green": (46, 125, 50),
+    "brown": (121, 85, 46),
 }
 
+# Card border: the flat border color of BORDER_TEMPLATE is replaced by the card's border color
+BORDER_TEMPLATE = BASE_DIR / "resources" / "templates" / "1_blue_item.png"
+BORDER_TEMPLATE_COLOR = (107, 140, 202)  # border color used in BORDER_TEMPLATE
+BORDER_COLORS = {  # presets the user can choose from
+    "brown": (204, 163, 81),
+    "blue": (107, 140, 202),
+    "green": (165, 186, 26),
+    "olive": (163, 155, 104),
+}
+DEFAULT_BORDER_COLOR = {"standard": "brown", "character": "olive"}
+
+# Suit icons (value & suit corner, and [hearts] etc. in descriptions)
 SUITS = {
     0: BASE_DIR / "resources" / "suits" / "hearts.png",
     1: BASE_DIR / "resources" / "suits" / "clubs.png",
@@ -56,9 +66,21 @@ SUITS = {
     3: BASE_DIR / "resources" / "suits" / "spades.png",
 }
 
+# Character health: one bullet per point on the right border, wrapping into extra columns.
+# Positions and sizes are fractions of the card width (X, WIDTH, COLUMN_STEP) or height (TOP, STEP, BOTTOM).
+HEALTH_BULLET_PATH = BASE_DIR / "resources" / "misc" / "bullet.png"
+HEALTH_BULLET_WIDTH = 0.167
+HEALTH_X = 0.807
+HEALTH_TOP = 0.078  # first column (on the border, next to the title)
+HEALTH_EXTRA_COLUMN_TOP = 0.2  # further columns start below the title
+HEALTH_BOTTOM = 0.57  # bullets end above the description; rows squeeze together to fit
+HEALTH_STEP = 0.0487  # preferred distance between bullets
+HEALTH_PER_COLUMN = 10
+HEALTH_COLUMN_STEP = 0.18
+
 # Vignette
 VIGNETTE_FLAG = True
-VIGNETTE_COLOR = (255, 255, 255, 255) 
+VIGNETTE_COLOR = (255, 255, 255, 255)
 VIGNETTE_MARGIN = 30
 VALUE_OUTLINE_WIDTH = 3
 
@@ -67,12 +89,8 @@ BORDER_PATH = BASE_DIR / "resources" / "misc" / "border.png"
 BACK_PLAYING_PATH = BASE_DIR / "resources" / "misc" / "back-playing.png"
 BACK_CHARACTER_PATH = BASE_DIR / "resources" / "misc" / "back-character.png"
 DEFAULT_ART_PATH = BASE_DIR / "resources" / "misc" / "default-art.png"
-DEFAULT_EXP_ART_PATH = BASE_DIR / "resources" / "misc" / "krtek.png"
 
 # README file path
 README_PATH = BASE_DIR / "README.md"
 # Config file path
 CONFIG_PATH = BASE_DIR / "config.py"
-
-
-
