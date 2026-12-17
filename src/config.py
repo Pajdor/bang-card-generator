@@ -3,10 +3,12 @@
 # 1) Save changes to config file.
 # 2) Click "Reload config" in the app to apply changes.
 
+import sys
 from pathlib import Path
 
-# Base directory of the project
-BASE_DIR = Path(__file__).resolve().parent
+# Project root (resources/, README.md). The code lives in src/; in the PyInstaller exe the
+# bundled files are unpacked to sys._MEIPASS instead.
+BASE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
 
 # Size and resolution
 DPI = 300
@@ -77,8 +79,10 @@ SYMBOLS = {
 SYMBOL_HEIGHT = 1.9  # height of a square rule symbol, relative to the body font size (others: same area)
 SUIT_SYMBOL_HEIGHT = 1.0  # suit symbol height in descriptions, relative to the body font size
 CUBE_SYMBOL_HEIGHT = 1.0  # [cube] is used inside sentences ("add 3 [cube]"), so it stays text-sized
-DIVIDER_HEIGHT = 0.55  # [divider] height relative to the body font size (its width follows from its shape)
+DIVIDER_WIDTH = 0.78  # dividers span this fraction of the card width, wider than the text (height follows)
+TIMER_DIVIDER_PATH = BASE_DIR / "resources" / "symbols" / "divider_timer.png"  # [divider=timer]: with a stopwatch
 SYMBOL_LINE_PADDING = 6  # px of space kept around symbols when a line grows to fit them
+BOLD_SYMBOL_SCALE = 1.5  # bold symbols ([b][bang][/b]) are this much bigger; [divider] ignores bold
 EDITOR_SYMBOL_SCALE = 0.7  # the editor shows symbols smaller than the card so lines stay readable
 
 # Character health: one bullet per point on the right border, wrapping into extra columns.
@@ -108,4 +112,4 @@ DEFAULT_ART_PATH = BASE_DIR / "resources" / "misc" / "default-art.png"
 # README file path
 README_PATH = BASE_DIR / "README.md"
 # Config file path
-CONFIG_PATH = BASE_DIR / "config.py"
+CONFIG_PATH = Path(__file__).resolve()

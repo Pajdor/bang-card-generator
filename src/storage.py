@@ -57,11 +57,11 @@ COMMIT;
 
 
 def default_data_dir() -> Path:
-    """`data/` next to the exe when frozen by PyInstaller, otherwise next to this file."""
+    """`data/` next to the exe when frozen by PyInstaller, otherwise in the project root (next to src/)."""
     if getattr(sys, "frozen", False):
         base = Path(sys.executable).resolve().parent
     else:
-        base = Path(__file__).resolve().parent
+        base = Path(__file__).resolve().parent.parent
     return base / "data"
 
 

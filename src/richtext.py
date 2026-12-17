@@ -7,7 +7,9 @@
     [check=hearts] [check=spades:2-9] [check=10-A]              "draw!" check card (suit and/or value range)
     [card] [card=2]                                             any card(s) from hand (1-5)
     [cube]                                                      cube (Armed & Dangerous)
-    [divider]                                                   divider line between two effects (own row)
+    [divider] [divider=timer]                                   divider line between two effects (own row);
+                                                                "timer" has a stopwatch in the middle
+    [b][bang][/b]                                               bold symbols are bigger (not [divider])
     [[                                                          a literal "["
 
 Tags can be nested. Unknown or unmatched tags are kept as plain text. No GUI or Pillow code here.
@@ -18,8 +20,9 @@ from dataclasses import dataclass
 SUITS = ("hearts", "clubs", "diamonds", "spades")  # index = suit number in config.SUITS
 RULE_SYMBOLS = ("bang", "missed", "draw", "discard", "life", "player", "reachable", "all")
 DRAWN_SYMBOLS = ("card", "cube", "divider", "check")  # drawn in code (symbols.py), no image file
-VALUE_SYMBOLS = ("distance", "check", "card")  # written as [name=value]; "card" may also omit it
+VALUE_SYMBOLS = ("distance", "check", "card", "divider")  # written as [name=value]; card/divider may omit it
 BLOCK_SYMBOLS = ("divider",)  # always on a row of their own
+DIVIDER_STYLES = ("timer",)  # [divider=timer]; plain [divider] is the dot style
 SYMBOL_NAMES = SUITS + RULE_SYMBOLS + ("distance",) + DRAWN_SYMBOLS
 SYMBOL_LABELS = {  # tooltips / documentation
     "bang": "BANG!", "missed": "Missed!", "draw": "Draw a card", "discard": "Discard a card",
@@ -72,6 +75,8 @@ def valid_value(name: str, value: str | None) -> bool:
         return value is None or value in ("1", "2", "3", "4", "5")
     if name == "check":
         return value is not None and parse_check(value) is not None
+    if name == "divider":
+        return value is None or value in DIVIDER_STYLES
     return value is None
 
 
@@ -92,6 +97,11 @@ class TextRun:
 class Symbol:
     name: str
     value: str | None = None  # only for VALUE_SYMBOLS, e.g. "2" for [distance=2], "spades:2-9" for [check=...]
+    bold: bool = False  # bold symbols are drawn bigger (written [b][bang][/b]); block symbols ignore it
+
+    def __post_init__(self):
+        if self.bold and self.name in BLOCK_SYMBOLS:
+            object.__setattr__(self, "bold", False)
 
     @property
     def markup(self) -> str:
@@ -129,7 +139,7 @@ def parse(markup: str) -> list:
         if token == "[[":
             add_text("[")
         elif symbol and valid_value(symbol, symbol_value):
-            segments.append(Symbol(symbol, symbol_value))
+            segments.append(Symbol(symbol, symbol_value, bold=depth["b"] > 0))
         elif symbol:
             add_text(token)  # e.g. [distance=0] or [check=nope]: keep it as text
         elif tag == "color" and not closing and value:
@@ -148,20 +158,25 @@ def parse(markup: str) -> list:
 
 def serialize(segments) -> str:
     """List of TextRun / Symbol -> markup."""
-    parts = []
+    parts = []  # [opening, body, closing]; neighbours with the same tags share them: "[b]Hit [bang][/b]"
     for segment in _merge(segments):
         if isinstance(segment, Symbol):
-            parts.append(segment.markup)
-            continue
-        opening, closing = "", ""
-        if segment.style.color:
-            opening, closing = opening + f"[color={segment.style.color}]", "[/color]" + closing
-        if segment.style.bold:
-            opening, closing = opening + "[b]", "[/b]" + closing
-        if segment.style.italic:
-            opening, closing = opening + "[i]", "[/i]" + closing
-        parts.append(opening + segment.text.replace("[", "[[") + closing)
-    return "".join(parts)
+            opening, closing = ("[b]", "[/b]") if segment.bold else ("", "")
+            body = segment.markup
+        else:
+            opening, closing = "", ""
+            if segment.style.color:
+                opening, closing = opening + f"[color={segment.style.color}]", "[/color]" + closing
+            if segment.style.bold:
+                opening, closing = opening + "[b]", "[/b]" + closing
+            if segment.style.italic:
+                opening, closing = opening + "[i]", "[/i]" + closing
+            body = segment.text.replace("[", "[[")
+        if parts and opening and parts[-1][0] == opening and parts[-1][2] == closing:
+            parts[-1][1] += body
+        else:
+            parts.append([opening, body, closing])
+    return "".join(opening + body + closing for opening, body, closing in parts)
 
 
 def escape(plain_text: str) -> str:

@@ -19,7 +19,7 @@ Built with **Python**, **CustomTkinter**, **Pillow (PIL)** and **SQLite**.
 - Optional vignette effect on artwork
 - Automatic live preview while editing
 - Print-ready export at configurable DPI (default: 300 DPI), optionally with the card back
-- Centralized configuration via `config.py`
+- Centralized configuration via `src/config.py`
 
 ---
 
@@ -59,9 +59,11 @@ Inline symbols (also available as toolbar buttons in the description editor):
 | `[card]` `[card=2]` | Any card(s) from your hand (1–5) |
 | `[cube]` | Cube (Armed & Dangerous) |
 | `[divider]` | Divider line between two effects (always on its own row) |
+| `[divider=timer]` | Divider with a stopwatch in the middle (own row) |
 
 Rule symbol images live in `resources/symbols/` (from the Bang! rules on rules.dized.com).
 `distance.png` is a blank target; the number is drawn on it when rendering.
+Bold symbols (`[b][bang][/b]`, or select a symbol and press **B** / Ctrl+B) are drawn 1.5× bigger (`BOLD_SYMBOL_SCALE` in `config.py`); the divider ignores bold.
 The check card, hand cards, cube and divider are drawn in code (`symbols.py`), so they stay sharp at any size.
 Symbol sizes are set in `config.py` (`SYMBOL_HEIGHT` and friends).
 
@@ -86,10 +88,8 @@ Tkinter is included with most standard Python installations.
 Clone or download the project, then run:
 
 ```bash
-python bang_card_generator.py
+python src/bang_card_generator.py
 ```
-
-(The filename may differ depending on how you saved the script.)
 
 ---
 
@@ -127,7 +127,7 @@ inside `config.py`.
 
 ---
 
-## Configuration (`config.py`)
+## Configuration (`src/config.py`)
 
 All visual and layout settings are centralized:
 
@@ -174,13 +174,15 @@ back up the whole `data/` folder to back up your cards. `data/` is ignored by gi
 ## Project Structure
 
 ```
-bang_card_generator.py   app window (CustomTkinter)
-rich_text_editor.py      description editor widget
-card_model.py            card data structure
-card_renderer.py         draws cards with Pillow (no GUI code)
-richtext.py              description markup format
-storage.py               SQLite collections/cards + artwork files
-config.py                visual and layout settings
+src/
+├── bang_card_generator.py   app window (CustomTkinter)
+├── rich_text_editor.py      description editor widget
+├── card_model.py            card data structure
+├── card_renderer.py         draws cards with Pillow (no GUI code)
+├── richtext.py              description markup format
+├── symbols.py               inline symbol images (suits, rule symbols, drawn symbols)
+├── storage.py               SQLite collections/cards + artwork files
+└── config.py                visual and layout settings
 resources/
 ├── templates/   card border templates (1_blue_item.png is recolored for every border color)
 ├── suits/       hearts, clubs, diamonds, spades

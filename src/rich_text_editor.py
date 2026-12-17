@@ -29,6 +29,7 @@ class RichTextEditor(ctk.CTkFrame):
         super().__init__(master, fg_color="transparent")
         self._on_change = on_change
         self._symbol_images = {}  # keep references, Tk doesn't
+        self._text_width = width
 
         toolbar = ctk.CTkFrame(self, fg_color="transparent")
         toolbar.pack(fill="x")
@@ -75,7 +76,8 @@ class RichTextEditor(ctk.CTkFrame):
         symbol_buttons = [(symbol_bar, name, None, 18) for name in richtext.RULE_SYMBOLS]
         symbol_buttons.append((symbol_bar, "distance", "1", 18))
         symbol_buttons += [(extra_bar, "check", "hearts", 18), (extra_bar, "card", None, 18),
-                           (extra_bar, "card", "2", 22), (extra_bar, "cube", None, 18), (extra_bar, "divider", None, 40)]
+                           (extra_bar, "card", "2", 22), (extra_bar, "cube", None, 18), (extra_bar, "divider", None, 40),
+                           (extra_bar, "divider", "timer", 40)]
         for parent, name, value, icon_width in symbol_buttons:
             tool("", lambda n=name, v=value: self._insert_symbol(n, v), image=symbol_icon(name, value, icon_width),
                  width=icon_width + 8, parent=parent, fg_color=("gray95", "gray82"), hover_color=("gray80", "gray68"))
@@ -96,15 +98,18 @@ class RichTextEditor(ctk.CTkFrame):
                 color = next((t[len(COLOR_TAG_PREFIX):] for t in active if t.startswith(COLOR_TAG_PREFIX)), None)
                 segments.append(richtext.TextRun(value, richtext.Style("b" in active, "i" in active, color)))
             elif key == "image":  # image names look like "bang", "distance__3", "check__spades:2-9"; Tk may add "#2"
-                name, _, symbol_value = value.split("#")[0].partition("__")
-                segments.append(richtext.Symbol(name, symbol_value or None))
+                name, symbol_value = self._symbol_key(value)
+                segments.append(richtext.Symbol(name, symbol_value, bold="b" in active))
         return richtext.serialize(segments)
 
     def set_markup(self, markup: str):
         self._text.delete("1.0", "end")
         for segment in richtext.parse(markup):
             if isinstance(segment, richtext.Symbol):
-                self._create_symbol("end", segment)
+                index = self._text.index("end-1c")
+                self._create_symbol(index, segment)
+                if segment.bold:
+                    self._text.tag_add("b", index)
                 continue
             tags = [tag for flag, tag in ((segment.style.bold, "b"), (segment.style.italic, "i")) if flag]
             if segment.style.color in config.TEXT_COLORS:
@@ -141,6 +146,8 @@ class RichTextEditor(ctk.CTkFrame):
             else:
                 self._text.tag_add(tag, start, end)
             self._refresh_bold_italic()
+            if tag == "b":
+                self._refresh_symbol_sizes(start, end)
             self._changed()
         return "break"
 
@@ -196,11 +203,28 @@ class RichTextEditor(ctk.CTkFrame):
         flat = self._text.tag_ranges(tag)
         return [(str(flat[i]), str(flat[i + 1])) for i in range(0, len(flat), 2)]
 
+    @staticmethod
+    def _symbol_key(image_name):
+        """Embedded image name -> (symbol name, value): "bang", "distance__3", "check__spades:2-9"; Tk may add "#2"."""
+        name, _, value = image_name.split("#")[0].partition("__")
+        return name, value or None
+
+    def _refresh_symbol_sizes(self, start, end):
+        """Show bold symbols bigger (config.BOLD_SYMBOL_SCALE): swap the image of every symbol in the range."""
+        for _key, image_name, index in self._text.dump(start, end, image=True):
+            name, value = self._symbol_key(image_name)
+            symbol = richtext.Symbol(name, value, bold="b" in self._text.tag_names(index))
+            self._text.image_configure(index, image=self._symbol_photo(symbol))
+
     def _symbol_photo(self, symbol):
-        key = (symbol.name, symbol.value)
+        key = (symbol.name, symbol.value, symbol.bold)
         if key not in self._symbol_images:
-            linespace = tkfont.Font(font=self._text.cget("font")).metrics("linespace")
-            height = max(10, symbols.symbol_height(symbol.name, symbol.value, linespace * config.EDITOR_SYMBOL_SCALE))
+            if symbol.name in richtext.BLOCK_SYMBOLS:  # dividers span most of the text box, as on the card
+                height = symbols.block_height(symbol.name, symbol.value, self._text_width * 0.9)
+            else:
+                linespace = tkfont.Font(font=self._text.cget("font")).metrics("linespace")
+                height = max(10, symbols.symbol_height(symbol.name, symbol.value,
+                                                       linespace * config.EDITOR_SYMBOL_SCALE, symbol.bold))
             image = symbols.scaled_symbol(symbol.name, symbol.value, height)
             self._symbol_images[key] = ImageTk.PhotoImage(image, master=self)
         return self._symbol_images[key]

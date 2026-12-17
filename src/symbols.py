@@ -12,20 +12,29 @@ import richtext
 
 DRAW_HEIGHT = 240  # px: drawn symbols are made at this height, then scaled down
 CARD_ASPECT = 0.72  # width / height of the small card in [check] and [card]
-DIVIDER_ASPECT = 15  # width / height of [divider]
+DIVIDER_ASPECT = 25  # width / height of [divider]
 INK = (0, 0, 0, 255)
 
 
-FIXED_HEIGHTS = {"cube": "CUBE_SYMBOL_HEIGHT", "divider": "DIVIDER_HEIGHT"}  # config names
+FIXED_HEIGHTS = {"cube": "CUBE_SYMBOL_HEIGHT"}  # config names
 MAX_TALL_FACTOR = 1.25  # tall symbols (e.g. [draw]) grow at most this much taller than a square one
 
 
-def symbol_height(name: str, value: str | None, font_size: float) -> int:
-    """Pixel height for a symbol next to text of `font_size`.
+def block_height(name: str, value: str | None, width: float) -> int:
+    """Pixel height for a block symbol (e.g. [divider]) that should be `width` px wide."""
+    image = symbol_image(name, value)
+    return max(1, round(width * image.height / image.width))
+
+
+def symbol_height(name: str, value: str | None, font_size: float, bold: bool = False) -> int:
+    """Pixel height for an inline symbol next to text of `font_size` (block symbols: see block_height).
 
     Rule symbols are sized by area, not height, so a wide hat and a round target look about equally big:
     a square symbol is config.SYMBOL_HEIGHT x font size tall, wider ones are lower, taller ones are higher.
+    Bold symbols are config.BOLD_SYMBOL_SCALE times bigger.
     """
+    if bold:
+        font_size *= config.BOLD_SYMBOL_SCALE
     if name in richtext.SUITS:
         return max(1, round(font_size * config.SUIT_SYMBOL_HEIGHT))
     if name in FIXED_HEIGHTS:
@@ -53,6 +62,8 @@ def symbol_image(name: str, value: str | None = None) -> Image.Image:
     if name == "cube":
         return _cube()
     if name == "divider":
+        if value == "timer":  # extracted from a printed card, see config.TIMER_DIVIDER_PATH
+            return Image.open(config.TIMER_DIVIDER_PATH).convert("RGBA")
         return _divider()
     image = Image.open(config.SYMBOLS[name]).convert("RGBA")
     if name == "distance" and value is not None:

@@ -166,7 +166,7 @@ def _body_font(style):
     return _font(config.FONTS["body_italic" if style.italic else "body"], config.FONT_SIZES["body"]), style.bold
 
 
-def _layout(markup, max_width):
+def _layout(markup, max_width, block_width=None):
     """Wrap rich text into lines of (kind, content, style, width) items; words never split across lines.
 
     kind is "text" (content = string) or "symbol" (content = RGBA image already scaled for the card).
@@ -174,7 +174,10 @@ def _layout(markup, max_width):
     items = []  # "word" groups (glued pieces without spaces between), "space", "newline" or "block"
     for segment in richtext.parse(markup):
         if isinstance(segment, richtext.Symbol):
-            height = symbols.symbol_height(segment.name, segment.value, config.FONT_SIZES["body"])
+            if segment.name in richtext.BLOCK_SYMBOLS:
+                height = symbols.block_height(segment.name, segment.value, block_width or max_width)
+            else:
+                height = symbols.symbol_height(segment.name, segment.value, config.FONT_SIZES["body"], segment.bold)
             image = symbols.scaled_symbol(segment.name, segment.value, height)
             piece = ("symbol", image, None, image.width)
             if segment.name in richtext.BLOCK_SYMBOLS:
@@ -235,7 +238,7 @@ def _draw_description(face, draw, markup, top, max_width):
     base_font, _ = _body_font(richtext.Style())
     text_height = base_font.getbbox("Ay")[3] + 3
     y = top
-    for line in _layout(markup, max_width):
+    for line in _layout(markup, max_width, block_width=face.width * config.DIVIDER_WIDTH):
         # Lines holding large symbols grow so the symbols never overlap neighbouring lines
         symbol_heights = [piece[1].height + config.SYMBOL_LINE_PADDING for piece in line if piece[0] == "symbol"]
         line_height = max([text_height, *symbol_heights])
