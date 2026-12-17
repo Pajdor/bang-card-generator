@@ -4,6 +4,10 @@
     [hearts] [clubs] [diamonds] [spades]                        suit symbols
     [bang] [missed] [draw] [discard] [life]                     rule symbols
     [player] [reachable] [all] [distance=2]                     target symbols (distance 1-99)
+    [check=hearts] [check=spades:2-9] [check=10-A]              "draw!" check card (suit and/or value range)
+    [card] [card=2]                                             any card(s) from hand (1-5)
+    [cube]                                                      cube (Armed & Dangerous)
+    [divider]                                                   divider line between two effects (own row)
     [[                                                          a literal "["
 
 Tags can be nested. Unknown or unmatched tags are kept as plain text. No GUI or Pillow code here.
@@ -13,13 +17,62 @@ from dataclasses import dataclass
 
 SUITS = ("hearts", "clubs", "diamonds", "spades")  # index = suit number in config.SUITS
 RULE_SYMBOLS = ("bang", "missed", "draw", "discard", "life", "player", "reachable", "all")
-NUMBERED_SYMBOLS = ("distance",)  # written as [distance=N]
-SYMBOL_NAMES = SUITS + RULE_SYMBOLS + NUMBERED_SYMBOLS
+DRAWN_SYMBOLS = ("card", "cube", "divider", "check")  # drawn in code (symbols.py), no image file
+VALUE_SYMBOLS = ("distance", "check", "card")  # written as [name=value]; "card" may also omit it
+BLOCK_SYMBOLS = ("divider",)  # always on a row of their own
+SYMBOL_NAMES = SUITS + RULE_SYMBOLS + ("distance",) + DRAWN_SYMBOLS
 SYMBOL_LABELS = {  # tooltips / documentation
     "bang": "BANG!", "missed": "Missed!", "draw": "Draw a card", "discard": "Discard a card",
     "life": "Regain one life point", "player": "Any one player", "reachable": "Any one player at a reachable distance",
-    "all": "All other players", "distance": "A player at distance X",
+    "all": "All other players", "distance": "A player at distance X", "check": '"Draw!" check',
+    "card": "Any card from your hand", "cube": "Cube", "divider": "Divider between two effects",
 }
+CARD_VALUES = ("2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A")
+_RANGE = re.compile(r"(10|[2-9JQKA])-(10|[2-9JQKA])")
+
+
+def parse_check(value: str) -> tuple[str | None, str | None] | None:
+    """'spades:2-9' -> ('spades', '2-9'); 'hearts' -> ('hearts', None); '10-A' -> (None, '10-A'); invalid -> None."""
+    if ":" in value:
+        suit, card_range = value.split(":", 1)
+    elif value in SUITS:
+        suit, card_range = value, ""
+    else:
+        suit, card_range = "", value
+    if suit and suit not in SUITS:
+        return None
+    if card_range and not _RANGE.fullmatch(card_range):
+        return None
+    if not suit and not card_range:
+        return None
+    return suit or None, card_range or None
+
+
+def check_value(text: str) -> str | None:
+    """Loose user input ('Spades 2-9', 'h', '10-a') -> canonical [check=...] value, or None if invalid."""
+    words = text.strip().replace(":", " ").split()
+    suit = card_range = None
+    for word in words:
+        match = next((s for s in SUITS if s.startswith(word.lower())), None)
+        if match and not suit:
+            suit = match
+        elif not card_range and _RANGE.fullmatch(word.upper()):
+            card_range = word.upper()
+        else:
+            return None
+    if not suit and not card_range:
+        return None
+    return ":".join(part for part in (suit, card_range) if part)
+
+
+def valid_value(name: str, value: str | None) -> bool:
+    if name == "distance":
+        return value is not None and value.isdigit() and 1 <= int(value) <= 99 and not value.startswith("0")
+    if name == "card":
+        return value is None or value in ("1", "2", "3", "4", "5")
+    if name == "check":
+        return value is not None and parse_check(value) is not None
+    return value is None
 
 
 @dataclass(frozen=True)
@@ -38,18 +91,17 @@ class TextRun:
 @dataclass(frozen=True)
 class Symbol:
     name: str
-    number: int | None = None  # only for NUMBERED_SYMBOLS
+    value: str | None = None  # only for VALUE_SYMBOLS, e.g. "2" for [distance=2], "spades:2-9" for [check=...]
 
     @property
     def markup(self) -> str:
-        return f"[{self.name}={self.number}]" if self.name in NUMBERED_SYMBOLS else f"[{self.name}]"
+        return f"[{self.name}={self.value}]" if self.value is not None else f"[{self.name}]"
 
 
 _TOKEN = re.compile(
     r"\[\["
     r"|\[(/?)(b|i|color)(?:=([A-Za-z_]+))?\]"
-    r"|\[(" + "|".join(SUITS + RULE_SYMBOLS) + r")\]"
-    r"|\[(" + "|".join(NUMBERED_SYMBOLS) + r")=([1-9][0-9]?)\]"
+    r"|\[(" + "|".join(SYMBOL_NAMES) + r")(?:=([A-Za-z0-9:\-]+))?\]"
 )
 
 
@@ -73,13 +125,13 @@ def parse(markup: str) -> list:
         add_text(markup[pos:match.start()])
         pos = match.end()
         token = match.group(0)
-        closing, tag, value, symbol, numbered, number = match.groups()
+        closing, tag, value, symbol, symbol_value = match.groups()
         if token == "[[":
             add_text("[")
+        elif symbol and valid_value(symbol, symbol_value):
+            segments.append(Symbol(symbol, symbol_value))
         elif symbol:
-            segments.append(Symbol(symbol))
-        elif numbered:
-            segments.append(Symbol(numbered, int(number)))
+            add_text(token)  # e.g. [distance=0] or [check=nope]: keep it as text
         elif tag == "color" and not closing and value:
             colors.append(value.lower())
         elif tag == "color" and closing and not value and colors:

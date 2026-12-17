@@ -55,9 +55,15 @@ Inline symbols (also available as toolbar buttons in the description editor):
 | `[reachable]` | Any one player at a reachable distance |
 | `[all]` | All other players |
 | `[distance=2]` | A player at distance 2 (any number 1–99) |
+| `[check=hearts]` `[check=spades:2-9]` `[check=10-A]` | "Draw!" check card: a suit and/or a value range |
+| `[card]` `[card=2]` | Any card(s) from your hand (1–5) |
+| `[cube]` | Cube (Armed & Dangerous) |
+| `[divider]` | Divider line between two effects (always on its own row) |
 
 Rule symbol images live in `resources/symbols/` (from the Bang! rules on rules.dized.com).
 `distance.png` is a blank target; the number is drawn on it when rendering.
+The check card, hand cards, cube and divider are drawn in code (`symbols.py`), so they stay sharp at any size.
+Symbol sizes are set in `config.py` (`SYMBOL_HEIGHT` and friends).
 
 ---
 

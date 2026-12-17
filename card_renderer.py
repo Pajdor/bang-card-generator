@@ -171,13 +171,15 @@ def _layout(markup, max_width):
 
     kind is "text" (content = string) or "symbol" (content = RGBA image already scaled for the card).
     """
-    items = []  # "word" groups (glued pieces without spaces between), "space", or "newline"
+    items = []  # "word" groups (glued pieces without spaces between), "space", "newline" or "block"
     for segment in richtext.parse(markup):
         if isinstance(segment, richtext.Symbol):
-            height = round(config.FONT_SIZES["body"] * symbols.relative_height(segment.name))
-            image = symbols.scaled_symbol(segment.name, segment.number, height)
+            height = symbols.symbol_height(segment.name, segment.value, config.FONT_SIZES["body"])
+            image = symbols.scaled_symbol(segment.name, segment.value, height)
             piece = ("symbol", image, None, image.width)
-            if items and items[-1][0] == "word":
+            if segment.name in richtext.BLOCK_SYMBOLS:
+                items.append(["block", [piece]])
+            elif items and items[-1][0] == "word":
                 items[-1][1].append(piece)
             else:
                 items.append(["word", [piece]])
@@ -196,11 +198,23 @@ def _layout(markup, max_width):
                     items.append(["word", [piece]])
 
     lines, width = [[]], 0
+    after_block = False
     for item in items:
         if item[0] == "newline":
+            if not after_block:  # a line break typed right after a block row is already implied
+                lines.append([])
+                width = 0
+            after_block = False
+            continue
+        if item[0] == "block":  # e.g. [divider]: a row of its own
+            if any(piece[0] != "text" or not piece[1].isspace() for piece in lines[-1]):
+                lines.append([])
+            lines[-1] = list(item[1])
             lines.append([])
             width = 0
+            after_block = True
             continue
+        after_block = False
         item_width = sum(piece[3] for piece in item[1])
         if item[0] == "space" and not lines[-1]:
             continue  # no leading spaces
@@ -209,6 +223,8 @@ def _layout(markup, max_width):
             width = 0
         lines[-1].extend(item[1])
         width += item_width
+    if after_block and not lines[-1]:
+        lines.pop()  # nothing follows the block row
     for line in lines:  # drop trailing spaces
         while line and line[-1][0] == "text" and line[-1][1].isspace():
             line.pop()
@@ -217,9 +233,13 @@ def _layout(markup, max_width):
 
 def _draw_description(face, draw, markup, top, max_width):
     base_font, _ = _body_font(richtext.Style())
-    line_height = base_font.getbbox("Ay")[3] + 3
+    text_height = base_font.getbbox("Ay")[3] + 3
     y = top
     for line in _layout(markup, max_width):
+        # Lines holding large symbols grow so the symbols never overlap neighbouring lines
+        symbol_heights = [piece[1].height + config.SYMBOL_LINE_PADDING for piece in line if piece[0] == "symbol"]
+        line_height = max([text_height, *symbol_heights])
+        text_offset = (line_height - text_height) / 2
         x = (face.width - sum(piece[3] for piece in line)) / 2
         for kind, content, style, piece_width in line:
             if kind == "symbol":  # centered on the line
@@ -227,7 +247,7 @@ def _draw_description(face, draw, markup, top, max_width):
             else:
                 font, fake_bold = _body_font(style)
                 color = config.TEXT_COLORS.get(style.color, config.TEXT_COLOR["body"])
-                draw.text((x, y), content, font=font, fill=tuple(color),
+                draw.text((x, y + text_offset), content, font=font, fill=tuple(color),
                           stroke_width=1 if fake_bold else 0, stroke_fill=tuple(color))
             x += piece_width
         y += line_height

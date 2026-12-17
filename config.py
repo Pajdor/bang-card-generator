@@ -68,13 +68,18 @@ SUITS = {
     3: BASE_DIR / "resources" / "suits" / "spades.png",
 }
 
-# Rule symbols for descriptions: [bang], [missed], ..., [distance=2] (see richtext.py)
+# Rule symbol images for descriptions: [bang], [missed], ..., [distance=2] (see richtext.py);
+# [check], [card], [cube] and [divider] are drawn in symbols.py
 SYMBOLS = {
     name: BASE_DIR / "resources" / "symbols" / f"{name}.png"
     for name in ("distance", "reachable", "all", "player", "discard", "draw", "life", "missed", "bang")
 }
-SYMBOL_HEIGHT = 1.15  # rule symbol height in descriptions, relative to the body font size
-SUIT_SYMBOL_HEIGHT = 0.8  # suit symbol height in descriptions, relative to the body font size
+SYMBOL_HEIGHT = 1.9  # height of a square rule symbol, relative to the body font size (others: same area)
+SUIT_SYMBOL_HEIGHT = 1.0  # suit symbol height in descriptions, relative to the body font size
+CUBE_SYMBOL_HEIGHT = 1.0  # [cube] is used inside sentences ("add 3 [cube]"), so it stays text-sized
+DIVIDER_HEIGHT = 0.55  # [divider] height relative to the body font size (its width follows from its shape)
+SYMBOL_LINE_PADDING = 6  # px of space kept around symbols when a line grows to fit them
+EDITOR_SYMBOL_SCALE = 0.7  # the editor shows symbols smaller than the card so lines stay readable
 
 # Character health: one bullet per point on the right border, wrapping into extra columns.
 # Positions and sizes are fractions of the card width (X, WIDTH, COLUMN_STEP) or height (TOP, STEP, BOTTOM).
