@@ -4,5 +4,8 @@ __pycache__/
 # Virtual environment (.venv also ignores itself; this covers other names/tools)
 .venv/
 
+# Local card database and artwork, created by the app on first run
+data/
+
 # PyInstaller build folder (dist/ is kept: it holds the released exe)
 build/

@@ -102,13 +102,32 @@ All visual and layout settings are centralized:
 - Vignette settings
 - Default artwork path
 
-You can edit the config from the menu:
+You can edit the config with the **Edit config** button and apply changes live with **Reload config**
+(both only when running the script, not the exe).
 
-**Config → Edit config.py**
+---
 
-Reload changes live using:
+## Collections & Saved Cards
 
-**Config → Reload Config**
+Cards are saved in **collections**, shown in the left sidebar:
+
+- **+ New** creates a collection; **+** next to a collection adds a card to it
+- **⋯** next to a collection: add card, rename, delete
+- Right-click a card: duplicate, delete
+- Selecting a card loads it into the editor; every change is **saved automatically**
+- The last opened card is reopened on the next start
+
+On first run the app creates a `data/` folder next to the script (or next to the `.exe`):
+
+```
+data/
+├── cards.db     SQLite database with collections and cards
+└── artwork/     copies of imported artwork, referenced from cards.db
+```
+
+Imported images are copied into `data/artwork/`, so cards keep working if the original file is moved or deleted.
+Artwork no longer used by any card is removed automatically. Use **Open data folder** in the sidebar to find it;
+back up the whole `data/` folder to back up your cards. `data/` is ignored by git.
 
 ---
 
