@@ -50,13 +50,15 @@ TEXT_COLORS = {
 # Card border: the flat border color of BORDER_TEMPLATE is replaced by the card's border color
 BORDER_TEMPLATE = BASE_DIR / "resources" / "templates" / "1_blue_item.png"
 BORDER_TEMPLATE_COLOR = (107, 140, 202)  # border color used in BORDER_TEMPLATE
-BORDER_COLORS = {  # presets the user can choose from
+BORDER_COLORS = {  # presets for standard cards
     "brown": (204, 163, 81),
     "blue": (107, 140, 202),
     "green": (165, 186, 26),
-    "olive": (163, 155, 104),
+    "olive": (163, 155, 104),  # color of the character templates; character cards always use it
+    "red": (190, 74, 60),
+    "purple": (132, 98, 166),
 }
-DEFAULT_BORDER_COLOR = {"standard": "brown", "character": "olive"}
+DEFAULT_BORDER_COLOR = "brown"  # for new standard cards
 
 # Suit icons (value & suit corner, and [hearts] etc. in descriptions)
 SUITS = {
@@ -65,6 +67,14 @@ SUITS = {
     2: BASE_DIR / "resources" / "suits" / "diamonds.png",
     3: BASE_DIR / "resources" / "suits" / "spades.png",
 }
+
+# Rule symbols for descriptions: [bang], [missed], ..., [distance=2] (see richtext.py)
+SYMBOLS = {
+    name: BASE_DIR / "resources" / "symbols" / f"{name}.png"
+    for name in ("distance", "reachable", "all", "player", "discard", "draw", "life", "missed", "bang")
+}
+SYMBOL_HEIGHT = 1.15  # rule symbol height in descriptions, relative to the body font size
+SUIT_SYMBOL_HEIGHT = 0.8  # suit symbol height in descriptions, relative to the body font size
 
 # Character health: one bullet per point on the right border, wrapping into extra columns.
 # Positions and sizes are fractions of the card width (X, WIDTH, COLUMN_STEP) or height (TOP, STEP, BOTTOM).

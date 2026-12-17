@@ -1,16 +1,17 @@
 """Rich text editor for card descriptions: a CTkTextbox with a formatting toolbar.
 
 Formatting is stored as markup (see richtext.py). This widget shows it as formatted text:
-bold/italic/color are Text tags, suit symbols are embedded images.
+bold/italic/color are Text tags, suit and rule symbols are embedded images.
 """
 import tkinter as tk
 import tkinter.font as tkfont
 
 import customtkinter as ctk
-from PIL import Image, ImageTk
+from PIL import ImageTk
 
 import config
 import richtext
+import symbols
 
 TOOL_TEXT = ("gray20", "gray85")
 TOOL_HOVER = ("gray80", "gray25")
@@ -27,20 +28,33 @@ class RichTextEditor(ctk.CTkFrame):
     def __init__(self, master, on_change, width=260, height=150):
         super().__init__(master, fg_color="transparent")
         self._on_change = on_change
-        self._suit_images = {}  # keep references, Tk doesn't
+        self._symbol_images = {}  # keep references, Tk doesn't
 
         toolbar = ctk.CTkFrame(self, fg_color="transparent")
-        toolbar.pack(fill="x", pady=(0, 4))
-        self.textbox = ctk.CTkTextbox(self, width=width, height=height, wrap="word", border_width=2, undo=True)
+        toolbar.pack(fill="x")
+        symbol_bar = ctk.CTkFrame(self, fg_color="transparent")  # second row: rule symbols
+        symbol_bar.pack(fill="x", pady=(0, 4))
+        # Light "paper" in both appearance modes: text colors and black line-art symbols read as on the card
+        self.textbox = ctk.CTkTextbox(self, width=width, height=height, wrap="word", border_width=2, undo=True,
+                                      fg_color=("#ffffff", "#f1eee6"), text_color=("gray10", "gray10"))
         self.textbox.pack(fill="x")
         self._text = self.textbox._textbox  # underlying tk.Text: needed for tag fonts, images and dump()
         self._setup_tags()
 
-        def tool(text, command, width=24, **kwargs):
-            button = ctk.CTkButton(toolbar, text=text, command=command, width=width, height=26,
-                                   fg_color="transparent", text_color=TOOL_TEXT, hover_color=TOOL_HOVER, **kwargs)
+        def tool(text, command, width=24, parent=toolbar, **kwargs):
+            kwargs.setdefault("fg_color", "transparent")
+            kwargs.setdefault("hover_color", TOOL_HOVER)
+            button = ctk.CTkButton(parent, text=text, command=command, width=width, height=26,
+                                   text_color=TOOL_TEXT, **kwargs)
             button.pack(side="left", padx=(0, 2))
             return button
+
+        def symbol_icon(name, max_width=18, height=16):
+            image = symbols.symbol_image(name, 1 if name in richtext.NUMBERED_SYMBOLS else None)
+            size = (min(max_width, round(image.width * height / image.height)), height)
+            if size[0] == max_width:  # wide symbol: fit the width instead
+                size = (max_width, max(1, round(image.height * max_width / image.width)))
+            return ctk.CTkImage(image, size=size)
 
         tool("B", lambda: self._toggle("b"), font=ctk.CTkFont(weight="bold"))
         tool("I", lambda: self._toggle("i"), font=ctk.CTkFont(slant="italic"))
@@ -48,12 +62,16 @@ class RichTextEditor(ctk.CTkFrame):
         for name, rgb in config.TEXT_COLORS.items():
             ctk.CTkButton(toolbar, text="", width=16, height=16, corner_radius=8, fg_color=_hex(rgb),
                           hover_color=_hex(rgb), command=lambda n=name: self._set_color(n)).pack(side="left", padx=2)
-        tool("A", lambda: self._set_color(None))  # back to the default text color
+        default_color = _hex(config.TEXT_COLOR["body"])  # removes the color: text uses the default (black)
+        ctk.CTkButton(toolbar, text="", width=16, height=16, corner_radius=8, fg_color=default_color,
+                      hover_color=default_color, border_width=1, border_color=("gray60", "gray55"),
+                      command=lambda: self._set_color(None)).pack(side="left", padx=2)
         ctk.CTkFrame(toolbar, width=1, height=20, fg_color=("gray70", "gray35")).pack(side="left", padx=4)
-        for index, suit in enumerate(richtext.SUITS):
-            with Image.open(config.SUITS[index]) as image:
-                icon = ctk.CTkImage(image.convert("RGBA"), size=(14, 14))
-            tool("", lambda s=suit: self._insert_suit(s), image=icon, width=22)
+        for suit in richtext.SUITS:
+            tool("", lambda s=suit: self._insert_symbol(s), image=symbol_icon(suit, 14, 14), width=22)
+        for name in richtext.RULE_SYMBOLS + richtext.NUMBERED_SYMBOLS:
+            tool("", lambda n=name: self._insert_symbol(n), image=symbol_icon(name), width=26, parent=symbol_bar,
+                 fg_color=("gray95", "gray82"), hover_color=("gray80", "gray68"))
 
         self._text.bind("<KeyRelease>", lambda e: self._changed(), add=True)
         self._text.bind("<Control-b>", lambda e: self._toggle("b"))
@@ -70,15 +88,16 @@ class RichTextEditor(ctk.CTkFrame):
             elif key == "text":
                 color = next((t[len(COLOR_TAG_PREFIX):] for t in active if t.startswith(COLOR_TAG_PREFIX)), None)
                 segments.append(richtext.TextRun(value, richtext.Style("b" in active, "i" in active, color)))
-            elif key == "image":
-                segments.append(richtext.SuitSymbol(value.split("#")[0]))
+            elif key == "image":  # image names look like "bang", "distance__3", Tk may append "#2"
+                name, _, number = value.split("#")[0].partition("__")
+                segments.append(richtext.Symbol(name, int(number) if number else None))
         return richtext.serialize(segments)
 
     def set_markup(self, markup: str):
         self._text.delete("1.0", "end")
         for segment in richtext.parse(markup):
-            if isinstance(segment, richtext.SuitSymbol):
-                self._text.image_create("end", image=self._suit_image(segment.suit), name=segment.suit)
+            if isinstance(segment, richtext.Symbol):
+                self._create_symbol("end", segment)
                 continue
             tags = [tag for flag, tag in ((segment.style.bold, "b"), (segment.style.italic, "i")) if flag]
             if segment.style.color in config.TEXT_COLORS:
@@ -128,10 +147,20 @@ class RichTextEditor(ctk.CTkFrame):
             self._text.tag_add(COLOR_TAG_PREFIX + name, *selection)
         self._changed()
 
-    def _insert_suit(self, suit):
-        self._text.image_create("insert", image=self._suit_image(suit), name=suit)
+    def _insert_symbol(self, name):
+        number = None
+        if name in richtext.NUMBERED_SYMBOLS:
+            answer = ctk.CTkInputDialog(title=richtext.SYMBOL_LABELS[name], text="Distance (1–99):").get_input()
+            if not answer or not answer.strip().isdigit() or not 1 <= int(answer) <= 99:
+                return
+            number = int(answer)
+        self._create_symbol("insert", richtext.Symbol(name, number))
         self._text.focus_set()
         self._changed()
+
+    def _create_symbol(self, index, symbol):
+        tk_name = f"{symbol.name}__{symbol.number}" if symbol.number is not None else symbol.name
+        self._text.image_create(index, image=self._symbol_photo(symbol), name=tk_name)
 
     def _fully_tagged(self, tag, start, end):
         index = start
@@ -156,12 +185,14 @@ class RichTextEditor(ctk.CTkFrame):
         flat = self._text.tag_ranges(tag)
         return [(str(flat[i]), str(flat[i + 1])) for i in range(0, len(flat), 2)]
 
-    def _suit_image(self, suit):
-        if suit not in self._suit_images:
-            size = max(12, int(tkfont.Font(font=self._text.cget("font")).metrics("linespace") * 0.8))
-            with Image.open(config.SUITS[richtext.SUITS.index(suit)]) as image:
-                self._suit_images[suit] = ImageTk.PhotoImage(image.convert("RGBA").resize((size, size)), master=self)
-        return self._suit_images[suit]
+    def _symbol_photo(self, symbol):
+        key = (symbol.name, symbol.number)
+        if key not in self._symbol_images:
+            linespace = tkfont.Font(font=self._text.cget("font")).metrics("linespace")
+            height = max(12, round(linespace * symbols.relative_height(symbol.name)))
+            image = symbols.scaled_symbol(symbol.name, symbol.number, height)
+            self._symbol_images[key] = ImageTk.PhotoImage(image, master=self)
+        return self._symbol_images[key]
 
     def _changed(self):
         self._on_change()

@@ -6,6 +6,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 import config
 import richtext
+import symbols
 from card_model import STANDARD, Card
 
 
@@ -165,12 +166,17 @@ def _body_font(style):
     return _font(config.FONTS["body_italic" if style.italic else "body"], config.FONT_SIZES["body"]), style.bold
 
 
-def _layout(markup, max_width, suit_size):
-    """Wrap rich text into lines of (kind, content, style, width) items; words never split across lines."""
+def _layout(markup, max_width):
+    """Wrap rich text into lines of (kind, content, style, width) items; words never split across lines.
+
+    kind is "text" (content = string) or "symbol" (content = RGBA image already scaled for the card).
+    """
     items = []  # "word" groups (glued pieces without spaces between), "space", or "newline"
     for segment in richtext.parse(markup):
-        if isinstance(segment, richtext.SuitSymbol):
-            piece = ("suit", segment.suit, None, suit_size)
+        if isinstance(segment, richtext.Symbol):
+            height = round(config.FONT_SIZES["body"] * symbols.relative_height(segment.name))
+            image = symbols.scaled_symbol(segment.name, segment.number, height)
+            piece = ("symbol", image, None, image.width)
             if items and items[-1][0] == "word":
                 items[-1][1].append(piece)
             else:
@@ -212,14 +218,12 @@ def _layout(markup, max_width, suit_size):
 def _draw_description(face, draw, markup, top, max_width):
     base_font, _ = _body_font(richtext.Style())
     line_height = base_font.getbbox("Ay")[3] + 3
-    suit_size = int(config.FONT_SIZES["body"] * 0.8)
     y = top
-    for line in _layout(markup, max_width, suit_size):
+    for line in _layout(markup, max_width):
         x = (face.width - sum(piece[3] for piece in line)) / 2
         for kind, content, style, piece_width in line:
-            if kind == "suit":
-                icon = _suit_icon(richtext.SUITS.index(content), suit_size)
-                face.paste(icon, (int(x), int(y + (line_height - suit_size) / 2)), mask=icon)
+            if kind == "symbol":  # centered on the line
+                face.paste(content, (int(x), int(y + (line_height - content.height) / 2)), mask=content)
             else:
                 font, fake_bold = _body_font(style)
                 color = config.TEXT_COLORS.get(style.color, config.TEXT_COLOR["body"])

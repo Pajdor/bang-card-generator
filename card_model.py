@@ -1,9 +1,10 @@
 """The card data structure, shared by the renderer, storage and GUI.
 
-Every card:      title, artwork, border color             (mandatory)
+Every card:      title, artwork                           (mandatory)
                  subtitle, description (rich text)        (optional)
-Standard card:   + value and suit                         (mandatory)
-Character card:  + health 1-20 instead of value and suit  (mandatory)
+Standard card:   + value and suit, border color preset    (mandatory)
+Character card:  + health 1-20                            (mandatory)
+                 border is always the character-template color
 """
 from dataclasses import dataclass
 
@@ -15,6 +16,7 @@ VALUES = ("2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A")
 SUIT_COUNT = 4  # 0 hearts, 1 clubs, 2 diamonds, 3 spades (see config.SUITS)
 MIN_HEALTH, MAX_HEALTH = 1, 20
 DEFAULT_HEALTH = 4
+CHARACTER_BORDER_COLOR = "olive"  # key of config.BORDER_COLORS; fixed for character cards
 
 
 @dataclass
@@ -35,7 +37,7 @@ class Card:
         """Copy with only the fields that belong to this kind of card set (and in range)."""
         values = dict(self.__dict__)
         if self.kind == CHARACTER:
-            values.update(value=None, suit=None)
+            values.update(value=None, suit=None, border_color=CHARACTER_BORDER_COLOR)
             values["health"] = min(MAX_HEALTH, max(MIN_HEALTH, self.health or DEFAULT_HEALTH))
         else:
             values.update(kind=STANDARD, health=None)

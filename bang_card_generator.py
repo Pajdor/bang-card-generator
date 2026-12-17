@@ -107,21 +107,21 @@ def save_image():
 
 
 def show_kind_sections(*_):
-    """Standard cards show value & suit, character cards show health."""
+    """Standard cards show value & suit and border color; character cards show health (fixed border)."""
     is_standard = kind_var.get() == STANDARD
     kind_selector.set(KIND_LABELS[kind_var.get()])
-    (health_panel if is_standard else value_panel).pack_forget()
-    (value_panel if is_standard else health_panel).pack(fill="x", pady=(0, 12), before=border_panel)
+    shown = (value_panel, border_panel) if is_standard else (health_panel,)
+    for panel in (value_panel, border_panel, health_panel):
+        if panel not in shown:
+            panel.pack_forget()
+    for panel in shown:  # in order, above the artwork section
+        panel.pack(fill="x", pady=(0, 12), before=art_panel)
 
 
 def on_kind_selected(label):
     kind = next(k for k, text in KIND_LABELS.items() if text == label)
-    old_kind = kind_var.get()
-    if kind == old_kind:
-        return
-    if border_var.get() == config.DEFAULT_BORDER_COLOR.get(old_kind):  # still the default color -> follow the kind
-        border_var.set(config.DEFAULT_BORDER_COLOR.get(kind, border_var.get()))
-    kind_var.set(kind)
+    if kind != kind_var.get():
+        kind_var.set(kind)
 
 
 def highlight_selected_suit(*_):
@@ -232,8 +232,8 @@ def load_into_editor(card):
     state.loading = True
     try:
         kind_var.set(card.kind)
-        border_var.set(card.border_color)
-        if card.value is not None:  # keep the other kind's last values in the editor
+        if card.kind == STANDARD:  # keep the other kind's last values in the editor
+            border_var.set(card.border_color)
             value_var.set(card.value)
             suit_var.set(card.suit)
         if card.health is not None:
@@ -286,7 +286,7 @@ def deselect_card(message):
 def new_card(collection_id, kind=STANDARD):
     save_now()
     card = Card(collection_id=collection_id, kind=kind, value=random.choice(VALUES),
-                suit=random.randrange(SUIT_COUNT), border_color=config.DEFAULT_BORDER_COLOR.get(kind, "brown"))
+                suit=random.randrange(SUIT_COUNT), border_color=config.DEFAULT_BORDER_COLOR)
     select_card(store.create_card(card).id)
 
 
@@ -524,21 +524,22 @@ health_label.pack(side="right")
 # Border color
 border_section = section(settings_column, "Border color")
 border_panel = border_section.master
-border_var = tk.StringVar(value=config.DEFAULT_BORDER_COLOR[STANDARD])
+border_var = tk.StringVar(value=config.DEFAULT_BORDER_COLOR)
 border_row = ctk.CTkFrame(border_section, fg_color="transparent")
 border_row.pack(anchor="w")
 border_buttons = {}
 for name, rgb in config.BORDER_COLORS.items():
-    swatch = ctk.CTkButton(border_row, text="", width=40, height=30, corner_radius=8, border_width=3,
+    swatch = ctk.CTkButton(border_row, text="", width=30, height=30, corner_radius=8, border_width=3,
                            fg_color=hex_color(rgb), hover_color=hex_color(rgb),
                            command=lambda n=name: border_var.set(n))
-    swatch.pack(side="left", padx=(0, 8))
+    swatch.pack(side="left", padx=(0, 6))
     border_buttons[name] = swatch
 border_name = ctk.CTkLabel(border_section, text="", text_color=MUTED_TEXT, anchor="w")
 border_name.pack(fill="x", pady=(4, 0))
 
 # Artwork
 art_section = section(settings_column, "Artwork")
+art_panel = art_section.master
 art_path_var = tk.StringVar(value=str(config.DEFAULT_ART_PATH))
 art_row = ctk.CTkFrame(art_section, fg_color="transparent")
 art_row.pack(fill="x")

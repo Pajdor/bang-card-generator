@@ -11,8 +11,9 @@ Built with **Python**, **CustomTkinter**, **Pillow (PIL)** and **SQLite**.
 - Two kinds of cards:
   - **Standard cards**: value & suit
   - **Character cards**: health from 1 to 20, shown as bullets
-- Every card has a title, artwork and border color (brown, blue, green, olive);
-  subtitle and description are optional
+- Every card has a title and artwork; subtitle and description are optional
+- Standard cards choose a border color (brown, blue, green, olive, red, purple);
+  character cards always use the olive border of the character templates
 - Rich-text descriptions: bold, italic, colored text and inline suit symbols
 - Cards are saved in collections (SQLite) and autosaved while editing
 - Optional vignette effect on artwork
@@ -28,7 +29,7 @@ Built with **Python**, **CustomTkinter**, **Pillow (PIL)** and **SQLite**.
 |---|---|---|
 | Title | required | required |
 | Artwork | required (built-in default until you import one) | required |
-| Border color | required (preset) | required (preset) |
+| Border color | required (preset) | fixed: olive (character template color) |
 | Value & suit | required | — |
 | Health (1–20) | — | required |
 | Subtitle | optional | optional |
@@ -37,8 +38,26 @@ Built with **Python**, **CustomTkinter**, **Pillow (PIL)** and **SQLite**.
 "Include card back" is an export option for all cards, not part of a card.
 
 Descriptions are stored as simple markup, which you can also type directly:
-`[b]bold[/b]`, `[i]italic[/i]`, `[color=red]red[/color]`, `[hearts]` `[diamonds]` `[clubs]` `[spades]`,
-and `[[` for a literal `[`. Text colors are defined in `config.TEXT_COLORS`.
+`[b]bold[/b]`, `[i]italic[/i]`, `[color=red]red[/color]`, and `[[` for a literal `[`.
+Text colors are defined in `config.TEXT_COLORS`.
+
+Inline symbols (also available as toolbar buttons in the description editor):
+
+| Markup | Symbol |
+|---|---|
+| `[hearts]` `[diamonds]` `[clubs]` `[spades]` | Suits |
+| `[bang]` | BANG! |
+| `[missed]` | Missed! |
+| `[draw]` | Draw a card |
+| `[discard]` | Discard a card |
+| `[life]` | Regain one life point |
+| `[player]` | Any one player |
+| `[reachable]` | Any one player at a reachable distance |
+| `[all]` | All other players |
+| `[distance=2]` | A player at distance 2 (any number 1–99) |
+
+Rule symbol images live in `resources/symbols/` (from the Bang! rules on rules.dized.com).
+`distance.png` is a blank target; the number is drawn on it when rendering.
 
 ---
 
