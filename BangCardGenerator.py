@@ -1,7 +1,14 @@
+import importlib
 import random
+import subprocess
+import sys
 import textwrap
 import tkinter as tk
-from tkinter import filedialog, ttk, Canvas
+import webbrowser
+from pathlib import Path
+from tkinter import filedialog
+
+import customtkinter as ctk
 from PIL import (
     Image,
     ImageDraw,
@@ -168,235 +175,243 @@ def generate_card(card_type, art, cardValue, cardSuit, title, subtitle, author, 
     return combinedCard if return_pil else photoimage
 
 # ---------- GUI logic ----------
+# README / config buttons. Hidden in the PyInstaller exe (sys.frozen), which runs from a temp
+# folder without README.md or an editable config.py.
+SHOW_DEV_TOOLS = not getattr(sys, "frozen", False)
+
+CARD_TYPES = [
+    ("Action", 0),
+    ("Blue item", 1),
+    ("Green item", 2),
+    ("Character (3 lives)", 3),
+    ("Character (4 lives)", 4),
+    ("Character (5 lives)", 5),
+    ("Character (6 lives)", 6),
+]
+CARD_VALUES = ["Random", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A"]
+PLAYING_CARD_TYPES = (0, 1, 2)  # card types that show a value and suit
+PREVIEW_HEIGHT = 500  # on-screen preview height in px; exports are always full resolution
+FIELD_WIDTH = 260
+MUTED_TEXT = ("gray40", "gray65")
+OUTLINE_TEXT = ("gray20", "gray85")
+IMAGE_FILETYPES = [
+    ("All supported files", "*.png *.jpg"),
+    ("PNG files", "*.png"),
+    ("JPG files", "*.jpg"),
+    ("All files", "*.*"),
+]
+
+
 def choose_file(selectedPath):
-    file_path = filedialog.askopenfilename(
-        title="Select a file",
-        filetypes=[
-            ("All supported files", "*.png *.jpg"),
-            ("PNG files", "*.png"),
-            ("JPG files", "*.jpg"),
-            ("All files", "*.*")
-        ]
-    )
+    file_path = filedialog.askopenfilename(title="Select a file", filetypes=IMAGE_FILETYPES)
     if file_path:
         selectedPath.set(file_path)
-        print("Selected file:", file_path)
+
+
+def render_card():
+    return generate_card(
+        cardTypeGUI.get(), selectedArtPath.get(), cardValueGUI.get(), cardSuitGUI.get(),
+        titleGUI.get(), subtitleGUI.get(), authorGUI.get(), descripGUI.get("1.0", "end-1c"),
+        backCardFlagGUI.get(), selectedExpansionArtPath.get(),
+        return_pil=True,
+    )
+
 
 def update_image():
-    cardType = cardTypeGUI.get()
-    art = selectedArtPath.get()
-    expansionArt = selectedExpansionArtPath.get()
-    cardValue = cardValueGUI.get()
-    cardSuit = cardSuitGUI.get()
-    title = titleGUI.get()
-    subtitle = subtitleGUI.get()
-    author = authorGUI.get()
-    description = descripGUI.get("1.0", "end-1c")
-    backCardFlag = backCardFlagGUI.get()
-
-    pil_img = generate_card(
-        cardType, art, cardValue, cardSuit,
-        title, subtitle, author, description,
-        backCardFlag, expansionArt,
-        return_pil=True
+    pil_img = render_card()
+    scale = PREVIEW_HEIGHT / pil_img.height
+    preview = ctk.CTkImage(
+        light_image=pil_img, dark_image=pil_img,
+        size=(round(pil_img.width * scale), PREVIEW_HEIGHT),
     )
+    preview_label.configure(image=preview)
+    preview_info.configure(text=f"{config.CARD_WIDTH_MM} × {config.CARD_HEIGHT_MM} mm · {config.DPI} DPI")
 
-    # Scale for screen preview
-    scale = 0.5
-    preview_size = (
-        int(pil_img.width * scale),
-        int(pil_img.height * scale)
-    )
-
-    preview_img = pil_img.resize(preview_size, Image.LANCZOS)
-
-    tk_img = ImageTk.PhotoImage(preview_img)
-    image.config(image=tk_img)
-    image.image = tk_img
 
 def save_image():
     file_path = filedialog.asksaveasfilename(
         defaultextension=".png",
-        filetypes=[("PNG files", "*.png"), ("JPG files", "*.jpg"), ("All files", "*.*")]
+        filetypes=[("PNG files", "*.png"), ("JPG files", "*.jpg"), ("All files", "*.*")],
     )
-    cardType = cardTypeGUI.get()
-    art = selectedArtPath.get()
-    expansionArt = selectedExpansionArtPath.get()
-    cardValue = cardValueGUI.get()
-    cardSuit = cardSuitGUI.get()
-    title = titleGUI.get()
-    subtitle = subtitleGUI.get()
-    author = authorGUI.get()
-    description = descripGUI.get("1.0", "end-1c")
-    backCardFlag = backCardFlagGUI.get()
-    # Reconstruct and save the card
-    card = generate_card(cardType, art, cardValue, cardSuit, title, subtitle, author, description, backCardFlag, expansionArt, return_pil=True)
-    # Save the PIL Image
-    card.save(file_path, dpi=(config.DPI, config.DPI))
+    if not file_path:  # dialog cancelled
+        return
+    render_card().save(file_path, dpi=(config.DPI, config.DPI))
 
-def toggle_value_suit_visibility():
-    if cardTypeGUI.get() in [0, 1, 2]:
-        card_value.config(state="readonly")
-        for child in suits_frame.winfo_children():
-            child.config(state="normal")
-    else:
-        card_value.config(state="disabled")
-        for child in suits_frame.winfo_children():
-            child.config(state="disabled")
+
+def toggle_value_suit_visibility(*_):
+    state = "normal" if cardTypeGUI.get() in PLAYING_CARD_TYPES else "disabled"
+    card_value.configure(state=state)
+    for button in suit_buttons:
+        button.configure(state=state)
+
+
+def highlight_selected_suit(*_):
+    selected_color = ctk.ThemeManager.theme["CTkButton"]["fg_color"]
+    for index, button in enumerate(suit_buttons):
+        button.configure(border_color=selected_color if index == cardSuitGUI.get() else ("gray75", "gray30"))
+
+
+def show_file_name(path_var, label, empty_text):
+    path = path_var.get()
+    label.configure(text=Path(path).name if path else empty_text)
+
+
+def open_readme():
+    webbrowser.open(config.README_PATH.as_uri())
+
+
+def edit_config():
+    editor = "notepad" if sys.platform == "win32" else "gedit"
+    subprocess.Popen([editor, str(config.CONFIG_PATH)])
+
+
+def reload_config():
+    importlib.reload(config)
+    update_image()
+
+
+def section(parent, title):
+    """Rounded panel with a heading; returns the frame that holds the section's widgets."""
+    panel = ctk.CTkFrame(parent, corner_radius=12)
+    panel.pack(fill="x", pady=(0, 12))
+    ctk.CTkLabel(panel, text=title, font=ctk.CTkFont(size=15, weight="bold"), anchor="w").pack(
+        fill="x", padx=14, pady=(10, 4)
+    )
+    body = ctk.CTkFrame(panel, fg_color="transparent")
+    body.pack(fill="x", padx=14, pady=(0, 12))
+    return body
+
+
+def labeled_entry(parent, label, default):
+    ctk.CTkLabel(parent, text=label, anchor="w").pack(fill="x", pady=(4, 0))
+    entry = ctk.CTkEntry(parent, width=FIELD_WIDTH)
+    entry.insert(0, default)
+    entry.pack(fill="x")
+    return entry
+
+
+def outline_button(parent, text, command, **kwargs):
+    return ctk.CTkButton(
+        parent, text=text, command=command, fg_color="transparent", border_width=1,
+        text_color=OUTLINE_TEXT, hover_color=("gray80", "gray25"), **kwargs
+    )
 
 
 # ---------- GUI ----------
-root = tk.Tk()
+ctk.set_appearance_mode("system")
+ctk.set_default_color_theme("gold")
+# The gold theme's light text is hard to read on gold buttons; use dark text instead.
+for themed_widget in ("CTkButton", "CTkOptionMenu"):
+    ctk.ThemeManager.theme[themed_widget]["text_color"] = ["gray10", "gray10"]
+
+root = ctk.CTk()
 root.title("Bang! Card Generator")
 root.resizable(False, False)
-# Create menu bar
-menubar = tk.Menu(root)
-root.config(menu=menubar)
+icon_path = config.BASE_DIR / "bang.ico"
+if sys.platform == "win32" and icon_path.exists():
+    root.iconbitmap(str(icon_path))
 
-# Help menu
-help_menu = tk.Menu(menubar, tearoff=0)
-menubar.add_cascade(label="Help", menu=help_menu)
-help_menu.add_command(label="Open README", command=lambda: __import__('webbrowser').open(config.README_PATH.as_uri()))
-
-# Config menu
-config_menu = tk.Menu(menubar, tearoff=0)
-menubar.add_cascade(label="Config", menu=config_menu)
-config_menu.add_command(label="Edit config.py", command=lambda: __import__('subprocess').Popen(["notepad", config.CONFIG_PATH.as_uri()]) if __import__('sys').platform == 'win32' else __import__('subprocess').Popen(['gedit', config.CONFIG_PATH.as_uri()]))
-config_menu.add_command(label="Reload Config", command=lambda: __import__('importlib').reload(config) and update_image())
-
-# Upper frame for settings
-upper_frame = tk.Frame(root, width = config.SCREEN_SIZE[0])  # fixed width
-upper_frame.pack(side=tk.TOP, fill=tk.Y, padx=10, pady=10)  # only fill vertically
-
-canvas = Canvas(root, width=config.SCREEN_SIZE[0],height=2)
-canvas.pack()
-canvas.pack_propagate(False)
-canvas.create_line(0, 2, config.SCREEN_SIZE[0], 2)
-
-control_buttons_frame = tk.Frame(root, width = config.SCREEN_SIZE[0], height=50) 
-control_buttons_frame.pack(side=tk.TOP, fill=tk.X, padx=10, pady=10)
-
-canvas = Canvas(root, width=config.SCREEN_SIZE[0],height=2)
-canvas.pack_propagate(False)
-canvas.pack()
-canvas.create_line(0, 2, config.SCREEN_SIZE[0], 2)
-
-# Right frame for image
-lower_frame = tk.Frame(root, width = config.SCREEN_SIZE[0])  # fixed width
-lower_frame.pack(side=tk.BOTTOM, fill=tk.X, padx=10, pady=10)  # only fill vertically
-
-cardtype_frame = tk.Frame(upper_frame)
-cardtype_frame.pack(side=tk.LEFT, padx=10, anchor="n")
-art_frame = tk.Frame(upper_frame)
-art_frame.pack(side=tk.LEFT, padx=10, anchor="n")
+settings_column = ctk.CTkFrame(root, fg_color="transparent")
+settings_column.grid(row=0, column=0, sticky="n", padx=(16, 8), pady=16)
+text_column = ctk.CTkFrame(root, fg_color="transparent")
+text_column.grid(row=0, column=1, sticky="n", padx=8, pady=16)
 
 # Card type
-card_type_label = tk.Label(cardtype_frame, text="Choose card type:")
-card_type_label.pack(anchor=tk.W, pady=(10, 0))
-cardTypeGUI = tk.IntVar(value=0)  # Initialize with a default value
-tk.Radiobutton(cardtype_frame, text="Action Card", variable=cardTypeGUI, value=0).pack(anchor=tk.W)
-tk.Radiobutton(cardtype_frame, text="Blue Item Card", variable=cardTypeGUI, value=1).pack(anchor=tk.W)
-tk.Radiobutton(cardtype_frame, text="Green Item Card", variable=cardTypeGUI, value=2).pack(anchor=tk.W)
-tk.Radiobutton(cardtype_frame, text="Character Card - 3 lives", variable=cardTypeGUI, value=3).pack(anchor=tk.W)
-tk.Radiobutton(cardtype_frame, text="Character Card - 4 lives", variable=cardTypeGUI, value=4).pack(anchor=tk.W)
-tk.Radiobutton(cardtype_frame, text="Character Card - 5 lives", variable=cardTypeGUI, value=5).pack(anchor=tk.W)
-tk.Radiobutton(cardtype_frame, text="Character Card - 6 lives", variable=cardTypeGUI, value=6).pack(anchor=tk.W)
+type_section = section(settings_column, "Card type")
+cardTypeGUI = tk.IntVar(value=0)
+for label, value in CARD_TYPES:
+    ctk.CTkRadioButton(type_section, text=label, variable=cardTypeGUI, value=value).pack(anchor="w", pady=3)
 
-# Add art
-art_label = tk.Label(art_frame, text="Choose artwork:")
-art_label.pack(anchor=tk.W, pady=(10, 0))
-artGUI_label = tk.Label(art_frame, text="Upload artwork file (.png, .jpg):")
-artGUI_label.pack(anchor=tk.W, pady=(10, 0))
-selectedArtPath = tk.StringVar(value=config.DEFAULT_ART_PATH)
-artGUI = tk.Button(art_frame, text="Import Artwork", command=lambda: choose_file(selectedArtPath))
-artGUI.pack(pady=10)
-artGUI_path_label = tk.Label(art_frame, textvariable=selectedArtPath, wraplength=280, justify="left")
-artGUI_path_label.pack(anchor=tk.W, pady=5)
-
-# Add expansion art
-expansionArtGUI_label = tk.Label(art_frame, text="Upload expansion art file (.png, .jpg) (optional):")
-expansionArtGUI_label.pack(anchor=tk.W, pady=(10, 0))
-selectedExpansionArtPath = tk.StringVar(value="")
-expansionArtGUI = tk.Button(art_frame, text="Import Expansion Artwork", command=lambda: choose_file(selectedExpansionArtPath))
-expansionArtGUI.pack(pady=10)
-expansionArtGUI_path_label = tk.Label(art_frame, textvariable=selectedExpansionArtPath, wraplength=280, justify="left")
-expansionArtGUI_path_label.pack(anchor=tk.W, pady=5)
-
-# Choose value/suit flag
-value_suit_label = tk.Label(cardtype_frame, text="Card Value/Suit:")
-value_suit_label.pack(anchor=tk.W, pady=(5, 0))
+# Value & suit
+value_section = section(settings_column, "Value & suit")
 cardValueGUI = tk.StringVar(value="Random")
-card_value = ttk.Combobox(
-    cardtype_frame,
-    values=["Random","2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A"],
-    textvariable=cardValueGUI,
-    state="readonly"
+card_value = ctk.CTkOptionMenu(
+    value_section, values=CARD_VALUES, variable=cardValueGUI, command=lambda _: update_image()
 )
-card_value.pack(anchor=tk.W, pady=5)
-card_value.set("Random")
-
-suits = {
-    'hearts': tk.PhotoImage(file=config.SUITS[0]).subsample(6, 6),
-    'clubs': tk.PhotoImage(file=config.SUITS[1]).subsample(6, 6),
-    'diamonds': tk.PhotoImage(file=config.SUITS[2]).subsample(6, 6),
-    'spades': tk.PhotoImage(file=config.SUITS[3]).subsample(6, 6)
-}
-suits_frame = tk.Frame(cardtype_frame)
-suits_frame.pack(anchor=tk.W, pady=5)
+card_value.pack(fill="x")
+suits_row = ctk.CTkFrame(value_section, fg_color="transparent")
+suits_row.pack(anchor="w", pady=(10, 0))
 cardSuitGUI = tk.IntVar(value=0)
-tk.Radiobutton(suits_frame, image=suits["hearts"], variable=cardSuitGUI, value=0).pack(side=tk.LEFT)
-tk.Radiobutton(suits_frame, image=suits["clubs"], variable=cardSuitGUI, value=1).pack(side=tk.LEFT, padx=2)
-tk.Radiobutton(suits_frame, image=suits["diamonds"], variable=cardSuitGUI, value=2).pack(side=tk.LEFT, padx=2)
-tk.Radiobutton(suits_frame, image=suits["spades"], variable=cardSuitGUI, value=3).pack(side=tk.LEFT, padx=2)
+suit_buttons = []
+for index in sorted(config.SUITS):  # 0 hearts, 1 clubs, 2 diamonds, 3 spades
+    with Image.open(config.SUITS[index]) as suit_img:
+        icon = ctk.CTkImage(suit_img.convert("RGBA"), size=(26, 26))
+    button = ctk.CTkButton(
+        suits_row, image=icon, text="", width=46, height=46, corner_radius=8, border_width=2,
+        fg_color="transparent", hover_color=("gray80", "gray25"),
+        command=lambda i=index: cardSuitGUI.set(i),
+    )
+    button.pack(side="left", padx=(0, 8))
+    suit_buttons.append(button)
 
-# Title input
-titleGUI_label = tk.Label(upper_frame, text="Card Title:")
-titleGUI_label.pack(anchor=tk.W, pady=(10, 0))
-titleGUI = tk.Entry(upper_frame, width=30)
-titleGUI.insert(0, "Bang")
-titleGUI.pack(anchor=tk.W)
+# Artwork
+art_section = section(settings_column, "Artwork")
+selectedArtPath = tk.StringVar(value=str(config.DEFAULT_ART_PATH))
+ctk.CTkButton(art_section, text="Import artwork…", command=lambda: choose_file(selectedArtPath)).pack(fill="x")
+art_name = ctk.CTkLabel(art_section, text="", text_color=MUTED_TEXT, anchor="w", wraplength=220, justify="left")
+art_name.pack(fill="x", pady=(2, 8))
 
+selectedExpansionArtPath = tk.StringVar(value="")
+expansion_row = ctk.CTkFrame(art_section, fg_color="transparent")
+expansion_row.pack(fill="x")
+ctk.CTkButton(
+    expansion_row, text="Import expansion art…", command=lambda: choose_file(selectedExpansionArtPath)
+).pack(side="left", fill="x", expand=True)
+outline_button(expansion_row, "✕", lambda: selectedExpansionArtPath.set(""), width=32).pack(side="left", padx=(6, 0))
+expansion_name = ctk.CTkLabel(art_section, text="", text_color=MUTED_TEXT, anchor="w", wraplength=220, justify="left")
+expansion_name.pack(fill="x", pady=(2, 0))
 
-# Subtitle input
-subtitleGUI_label = tk.Label(upper_frame, text="Subtitle (Optional):")
-subtitleGUI_label.pack(anchor=tk.W, pady=(10, 0))
-subtitleGUI = tk.Entry(upper_frame, width=30)
-subtitleGUI.insert(0, "Subtitle")
-subtitleGUI.pack(anchor=tk.W)
-
-# Author input
-authorGUI_label = tk.Label(upper_frame, text="Author (Optional):")
-authorGUI_label.pack(anchor=tk.W, pady=(10, 0))
-authorGUI = tk.Entry(upper_frame, width=30)
-authorGUI.insert(0, "Author")
-authorGUI.pack(anchor=tk.W)
-
-# Description input
-descripGUI_label = tk.Label(upper_frame, text="Description:")
-descripGUI_label.pack(anchor=tk.W, pady=(10, 0))
-descripGUI = tk.Text(upper_frame, width=30, height=8, wrap="word")
+# Text
+text_section = section(text_column, "Text")
+titleGUI = labeled_entry(text_section, "Title", "Bang")
+subtitleGUI = labeled_entry(text_section, "Subtitle (optional)", "Subtitle")
+authorGUI = labeled_entry(text_section, "Author (optional)", "Author")
+ctk.CTkLabel(text_section, text="Description", anchor="w").pack(fill="x", pady=(4, 0))
+descripGUI = ctk.CTkTextbox(text_section, width=FIELD_WIDTH, height=130, wrap="word", border_width=2)
 descripGUI.insert("1.0", "Description text goes here.")
-descripGUI.pack(anchor=tk.W)
+descripGUI.pack(fill="x")
 
-# Prompt for back card
-backGUI_label = tk.Label(upper_frame, text="Do you wish to create card back?")
-backGUI_label.pack(side=tk.LEFT, pady=(0, 0))
+# Export
+export_section = section(text_column, "Export")
 backCardFlagGUI = tk.BooleanVar(value=True)
-back_frame = tk.Frame(upper_frame)
-back_frame.pack(anchor=tk.W, pady=5)
-tk.Radiobutton(back_frame, text="Y", variable=backCardFlagGUI, value=True).pack(side=tk.LEFT)
-tk.Radiobutton(back_frame, text="N", variable=backCardFlagGUI, value=False).pack(side=tk.LEFT, padx=2)
+ctk.CTkSwitch(
+    export_section, text="Include card back", variable=backCardFlagGUI, onvalue=True, offvalue=False
+).pack(anchor="w")
+ctk.CTkButton(
+    export_section, text="Export card…", height=40, font=ctk.CTkFont(size=14, weight="bold"), command=save_image
+).pack(fill="x", pady=(12, 0))
 
-# Image display
-image_label = tk.Label(lower_frame, text="Card Preview:")
-image_label.pack(pady=(10, 0))
-image = tk.Label(lower_frame, text="Card Preview")
-image.pack()
+# Config tools + theme switcher
+if SHOW_DEV_TOOLS:
+    tools_row = ctk.CTkFrame(text_column, fg_color="transparent")
+    tools_row.pack(fill="x", pady=(0, 8))
+    for text, command in (("README", open_readme), ("Edit config", edit_config), ("Reload config", reload_config)):
+        outline_button(tools_row, text, command, width=80, height=28).pack(side="left", expand=True, fill="x", padx=2)
+appearance_row = ctk.CTkFrame(text_column, fg_color="transparent")
+appearance_row.pack(fill="x")
+ctk.CTkLabel(appearance_row, text="Appearance", text_color=MUTED_TEXT).pack(side="left", padx=(2, 0))
+ctk.CTkOptionMenu(appearance_row, values=["System", "Light", "Dark"], width=110, command=ctk.set_appearance_mode).pack(
+    side="right", padx=(0, 2)
+)
 
-# Save button
-save_button = tk.Button(control_buttons_frame, text="Export Card as..", command=save_image, width=20, height=2)
-save_button.pack(pady=10)
-# Initial render
+# Preview (fixed size, so the window doesn't jump when the card back is toggled)
+preview_card_width = round(PREVIEW_HEIGHT * config.CARD_WIDTH_MM / config.CARD_HEIGHT_MM)
+preview_frame = ctk.CTkFrame(root, corner_radius=12, width=2 * preview_card_width + 40, height=PREVIEW_HEIGHT + 70)
+preview_frame.grid(row=0, column=2, sticky="n", padx=(8, 16), pady=16)
+preview_frame.pack_propagate(False)
+preview_header = ctk.CTkFrame(preview_frame, fg_color="transparent")
+preview_header.pack(fill="x", padx=14, pady=(10, 6))
+ctk.CTkLabel(preview_header, text="Preview", font=ctk.CTkFont(size=15, weight="bold")).pack(side="left")
+preview_info = ctk.CTkLabel(preview_header, text="", text_color=MUTED_TEXT)
+preview_info.pack(side="right")
+preview_label = ctk.CTkLabel(preview_frame, text="")
+preview_label.pack(expand=True)
+
+# Initial state
+show_file_name(selectedArtPath, art_name, "No artwork selected")
+show_file_name(selectedExpansionArtPath, expansion_name, "No expansion art (optional)")
+highlight_selected_suit()
+toggle_value_suit_visibility()
 update_image()
 
 # Bind events to update image automatically
@@ -404,12 +419,16 @@ titleGUI.bind("<KeyRelease>", lambda e: update_image())
 subtitleGUI.bind("<KeyRelease>", lambda e: update_image())
 authorGUI.bind("<KeyRelease>", lambda e: update_image())
 descripGUI.bind("<KeyRelease>", lambda e: update_image())
-card_value.bind("<<ComboboxSelected>>", lambda e: update_image())
 cardSuitGUI.trace_add("write", lambda *args: update_image())
+cardSuitGUI.trace_add("write", highlight_selected_suit)
 cardTypeGUI.trace_add("write", lambda *args: update_image())
-cardTypeGUI.trace_add("write", lambda *args: toggle_value_suit_visibility())
+cardTypeGUI.trace_add("write", toggle_value_suit_visibility)
 backCardFlagGUI.trace_add("write", lambda *args: update_image())
 selectedArtPath.trace_add("write", lambda *args: update_image())
+selectedArtPath.trace_add("write", lambda *args: show_file_name(selectedArtPath, art_name, "No artwork selected"))
 selectedExpansionArtPath.trace_add("write", lambda *args: update_image())
+selectedExpansionArtPath.trace_add(
+    "write", lambda *args: show_file_name(selectedExpansionArtPath, expansion_name, "No expansion art (optional)")
+)
 
 root.mainloop()

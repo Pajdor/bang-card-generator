@@ -1,0 +1,3 @@
+# tkinter is also required; it ships with Python and cannot be installed via pip.
+customtkinter==6.0.0
+pillow==13.0.0
