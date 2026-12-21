@@ -12,14 +12,18 @@ Built with **Python**, **Tkinter**, and **Pillow (PIL)**.
   - Action cards
   - Blue item cards
   - Green item cards
+  - Event cards (custom border styles, border color, optional value/suit, custom back artwork)
   - Character cards (3–6 lives)
 - Import main artwork and optional expansion artwork
 - Card value & suit selection (or random)
-- Title, subtitle, author, and wrapped description text
+- Title, subtitle, ability/passive title, author, and auto-fitting wrapped description text
+- Inline description symbols & icons (`♠`, `♥`, `♦`, `♣`, `{book}`, `{heal}`, `{draw}`, `{everyone}`, `{range:N}`)
 - Optional vignette effect on artwork
-- Automatic live preview while editing
+- Automatic live preview while editing (with an optional manual **Update** toggle)
 - Print-ready export at configurable DPI (default: 300 DPI)
+- Editable PNG metadata — reload exported cards via **Load Card (Ctrl+O)** or **Ctrl+V**
 - Optional card back generation
+- English & Czech UI localization (**Language** menu or `LANGUAGE` in `config.py`)
 - Centralized configuration via `config.py`
 
 ---
@@ -166,7 +170,6 @@ This is a **fan-made tool** for personal and creative use. Bang! is a trademark 
 - Drag & drop artwork import
 - Batch card generation
 - PDF export with crop marks
-- Localization support
 
 ---
 
