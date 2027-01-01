@@ -1,6 +1,6 @@
 # Bang! Card Generator
 
-A desktop GUI application for creating **custom Bang! card game cards** with accurate physical dimensions and print-ready output. Design standard and character cards with your own artwork, titles and rich-text descriptions, organize them in collections, and export print-ready images at a fixed DPI.
+A desktop GUI application for creating **custom Bang! card game cards** with accurate physical dimensions and print-ready output. Design standard, character and shop cards with your own artwork, titles and rich-text descriptions, organize them in collections, and export print-ready images at a fixed DPI.
 
 Built with **Python**, **CustomTkinter**, **Pillow (PIL)** and **SQLite**.
 
@@ -8,12 +8,14 @@ Built with **Python**, **CustomTkinter**, **Pillow (PIL)** and **SQLite**.
 
 ## Features
 
-- Two kinds of cards:
+- Three kinds of cards:
   - **Standard cards**: value & suit
   - **Character cards**: health from 1 to 20, shown as bullets
+  - **Shop cards**: a price from 1 to 10 on a gold nugget, brown or black hand-inked frame
 - Every card has a title and artwork; subtitle and description are optional
 - Standard cards choose a border color (brown, blue, green, olive, red, purple);
-  character cards always use the olive border of the character templates
+  character cards always use the olive border of the character templates;
+  shop cards have their own cream, hand-inked frame (a background image) and left-aligned text
 - Rich-text descriptions: bold, italic, colored text and inline suit symbols
 - Cards are saved in collections (SQLite) and autosaved while editing
 - Optional vignette effect on artwork
@@ -25,15 +27,16 @@ Built with **Python**, **CustomTkinter**, **Pillow (PIL)** and **SQLite**.
 
 ## Card Structure
 
-| Field | Standard card | Character card |
-|---|---|---|
-| Title | required | required |
-| Artwork | required (built-in default until you import one) | required |
-| Border color | required (preset) | fixed: olive (character template color) |
-| Value & suit | required | — |
-| Health (1–20) | — | required |
-| Subtitle | optional | optional |
-| Description (rich text) | optional | optional |
+| Field | Standard card | Character card | Shop card |
+|---|---|---|---|
+| Title | required | required | required |
+| Artwork | required (built-in default until you import one) | required | required |
+| Border color | required (preset) | fixed: olive (character template color) | frame: brown or black |
+| Value & suit | required | — | — |
+| Health (1–20) | — | required | — |
+| Price (1–10) | — | — | required |
+| Subtitle | optional | optional | optional |
+| Description (rich text) | optional | optional | optional |
 
 "Include card back" is an export option for all cards, not part of a card.
 
@@ -95,9 +98,9 @@ python src/bang_card_generator.py
 
 ## How It Works
 
-1. Create a **collection** and add a card (or a character card) to it
-2. Choose **Standard** or **Character**
-3. Set **value & suit** (standard) or **health** (character)
+1. Create a **collection** and add a card (standard, character or shop) to it
+2. Choose **Standard**, **Character** or **Shop**
+3. Set **value & suit** (standard), **health** (character) or **price** and frame color (shop)
 4. Pick a **border color** and import **artwork** (PNG or JPG)
 5. Enter the **title**, and optionally a **subtitle** and a formatted **description**
 6. Preview updates automatically and every change is saved
@@ -152,7 +155,7 @@ You can edit the config with the **Edit config** button and apply changes live w
 Cards are saved in **collections**, shown in the left sidebar:
 
 - **+ New** creates a collection; **+** next to a collection adds a card to it
-- **⋯** next to a collection: add card, add character card, rename, delete
+- **⋯** next to a collection: add card, add character card, add shop card, rename, delete
 - Right-click a card: duplicate, delete
 - Selecting a card loads it into the editor; every change is **saved automatically**
 - The last opened card is reopened on the next start
@@ -181,13 +184,18 @@ src/
 ├── card_renderer.py         draws cards with Pillow (no GUI code)
 ├── richtext.py              description markup format
 ├── symbols.py               inline symbol images (suits, rule symbols, drawn symbols)
-├── storage.py               SQLite collections/cards + artwork files
+├── data_access/
+│   ├── storage.py           SQLite collections/cards + artwork files
+│   └── migrations.py        database schema and upgrades of older databases
 └── config.py                visual and layout settings
+tools/
+└── make_shop_assets.py      generates the shop frame backgrounds and the gold nugget (run once)
 resources/
-├── templates/   card border templates (1_blue_item.png is recolored for every border color)
+├── templates/   card border templates (1_blue_item.png is recolored for every border color),
+│                shop_brown.png / shop_black.png shop card backgrounds
 ├── suits/       hearts, clubs, diamonds, spades
 ├── fonts/       title.ttf, subtitle.ttf, body.ttf
-└── misc/        border, card backs, default artwork, health bullet
+└── misc/        border, card backs, default artwork, health bullet, price_badge.png (empty gold nugget)
 ```
 
 ---
@@ -197,7 +205,7 @@ resources/
 - The preview is **scaled down** for screen display; exports are full resolution
 - Use high-resolution artwork for best print quality
 - Text wrapping is calculated dynamically based on font metrics
-- Card back type is selected automatically: playing back for standard cards, character back for character cards
+- Card back type is selected automatically: playing back for standard and shop cards, character back for character cards
 - Long titles shrink automatically to fit the card
 
 ---

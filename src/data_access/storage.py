@@ -17,43 +17,10 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 
 from card_model import Card
+from data_access import migrations
 
-SCHEMA_VERSION = 1
 _ARTWORK_PREFIX = re.compile(r"^[0-9a-f]{8}-")  # random prefix added to imported artwork names
 CARD_COLUMNS = [f.name for f in fields(Card) if f.name != "id"]
-
-_SCHEMA = """
-BEGIN;
-CREATE TABLE collections (
-    id         INTEGER PRIMARY KEY,
-    name       TEXT NOT NULL,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-CREATE TABLE cards (
-    id            INTEGER PRIMARY KEY,
-    collection_id INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
-    kind          TEXT NOT NULL CHECK (kind IN ('standard', 'character')),
-    title         TEXT NOT NULL,
-    value         TEXT,
-    suit          INTEGER CHECK (suit BETWEEN 0 AND 3),
-    health        INTEGER CHECK (health BETWEEN 1 AND 20),
-    border_color  TEXT NOT NULL,
-    art_file      TEXT,                       -- NULL = built-in default artwork
-    subtitle      TEXT NOT NULL DEFAULT '',
-    description   TEXT NOT NULL DEFAULT '',   -- rich text markup (richtext.py)
-    created_at    TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at    TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CHECK ((kind = 'standard' AND value IS NOT NULL AND suit IS NOT NULL AND health IS NULL)
-        OR (kind = 'character' AND health IS NOT NULL AND value IS NULL AND suit IS NULL))
-);
-CREATE INDEX cards_collection ON cards(collection_id);
-CREATE TABLE settings (
-    key   TEXT PRIMARY KEY,
-    value TEXT
-);
-PRAGMA user_version = 1;
-COMMIT;
-"""
 
 
 def default_data_dir() -> Path:
@@ -61,7 +28,7 @@ def default_data_dir() -> Path:
     if getattr(sys, "frozen", False):
         base = Path(sys.executable).resolve().parent
     else:
-        base = Path(__file__).resolve().parent.parent
+        base = Path(__file__).resolve().parents[2]  # src/data_access/storage.py -> project root
     return base / "data"
 
 
@@ -79,10 +46,8 @@ class CardStore:
         self.db_path = self.data_dir / "cards.db"
         self._db = sqlite3.connect(self.db_path)
         self._db.row_factory = sqlite3.Row
+        migrations.migrate(self._db)
         self._db.execute("PRAGMA foreign_keys = ON")
-        if self._db.execute("PRAGMA user_version").fetchone()[0] < 1:
-            self._db.executescript(_SCHEMA)
-        # Future schema changes: check user_version and migrate here.
 
     def close(self):
         self._db.close()

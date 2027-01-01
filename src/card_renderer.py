@@ -7,7 +7,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 import config
 import richtext
 import symbols
-from card_model import STANDARD, Card
+from card_model import CHARACTER, SHOP, STANDARD, Card
 
 
 def card_size() -> tuple[int, int]:
@@ -20,18 +20,23 @@ def generate_card(card: Card, art_path, include_back: bool = False) -> Image.Ima
     card = card.normalized()
     width, height = card_size()
     is_standard = card.kind == STANDARD
+    is_character = card.kind == CHARACTER
+    is_shop = card.kind == SHOP
     # Titles shrink to fit: inside the border, and left of the health bullets on character cards
-    title_room = 0.8 * width if is_standard else 2 * (config.HEALTH_X - 0.5) * width - 0.04 * width
+    title_room = 2 * (config.HEALTH_X - 0.5) * width - 0.04 * width if is_character else 0.8 * width
     title_font = _fitted_font(config.FONTS["title"], config.FONT_SIZES["title"], card.title, title_room)
     subtitle_font = _fitted_font(config.FONTS["subtitle"], config.FONT_SIZES["subtitle"], card.subtitle.upper(),
                                  title_room)
     has_subtitle = bool(card.subtitle.strip())
 
-    art_x = int((0.17 if is_standard else 0.2) * width)
+    art_x = int((0.2 if is_character else 0.17) * width)
     art_y = int((0.20 if has_subtitle else 0.175) * height)
     art_size = (width - 2 * art_x, width - 2 * art_x)
 
-    face = _border_face(card.border_color, (width, height))
+    if is_shop:
+        face = _shop_face(card.border_color, (width, height)).copy()
+    else:
+        face = _border_face(card.border_color, (width, height))
     draw = ImageDraw.Draw(face)
     draw.text((width // 2, int(0.12 * height)), card.title, fill=config.TEXT_COLOR["title"], font=title_font,
               anchor="mm")
@@ -48,13 +53,21 @@ def generate_card(card: Card, art_path, include_back: bool = False) -> Image.Ima
     border = Image.open(config.BORDER_PATH).convert("RGBA").resize((width, height), Image.LANCZOS)
     face.paste(border, (0, 0), mask=border)
 
-    _draw_description(face, draw, card.description, top=int(art_y + art_size[1] + 0.02 * height),
-                      max_width=width - 2 * art_x)
-    if not is_standard:
+    description_top = int(art_y + art_size[1] + 0.02 * height)
+    if is_shop:  # left-aligned text, like the printed shop cards
+        margin = int(config.SHOP_TEXT_MARGIN * width)
+        _draw_description(face, draw, card.description, top=description_top, max_width=width - 2 * margin,
+                          left=margin)
+        badge = _price_badge(card.price, int(config.PRICE_BADGE_SIZE * width))
+        center_x, center_y = config.PRICE_BADGE_CENTER
+        face.alpha_composite(badge, (int(center_x * width - badge.width / 2), int(center_y * height - badge.height / 2)))
+    else:
+        _draw_description(face, draw, card.description, top=description_top, max_width=width - 2 * art_x)
+    if is_character:
         _draw_health(face, card.health)
 
     if include_back:
-        back_path = config.BACK_PLAYING_PATH if is_standard else config.BACK_CHARACTER_PATH
+        back_path = config.BACK_CHARACTER_PATH if is_character else config.BACK_PLAYING_PATH
         back = Image.open(back_path).convert("RGBA").resize((width, height), Image.LANCZOS)
         back.paste(border, (0, 0), mask=border)
         result = Image.new("RGBA", (width * 2, height), (255, 255, 255, 255))
@@ -84,6 +97,31 @@ def _border_template(path, template_color, size):
     span = max(1, 255 - template_color[channel])
     mask = template.getchannel(channel).point(lambda v: max(0, min(255, (255 - v) * 255 // span)))
     return template, mask
+
+
+# ----- shop cards -----
+@lru_cache(maxsize=4)
+def _shop_face(color_name, size):
+    """Blank shop card face: the background image for the frame color (config.SHOP_FRAME_PATHS)."""
+    path = config.SHOP_FRAME_PATHS.get(color_name) or next(iter(config.SHOP_FRAME_PATHS.values()))
+    return Image.open(path).convert("RGBA").resize(size, Image.LANCZOS)
+
+
+@lru_cache(maxsize=16)
+def _price_badge(price, width):
+    """The gold nugget (config.PRICE_BADGE_PATH) with the price drawn on it in bold black."""
+    badge = Image.open(config.PRICE_BADGE_PATH).convert("RGBA")
+    badge = badge.resize((width, round(badge.height * width / badge.width)), Image.LANCZOS)
+    text = str(price)
+    font_path = config.FONTS["subtitle"]
+    left, top, right, bottom = _font(font_path, 100).getbbox("8")
+    font = _font(font_path, max(8, round(100 * badge.height * 0.5 / (bottom - top))))
+    if font.getlength(text) > badge.width * 0.62:  # two digits: keep them on the nugget
+        font = _font(font_path, max(8, round(font.size * badge.width * 0.62 / font.getlength(text))))
+    ImageDraw.Draw(badge).text((badge.width / 2, badge.height * 0.52), text, font=font, fill=(0, 0, 0, 255),
+                               anchor="mm", stroke_width=max(1, round(badge.width * 0.02)),
+                               stroke_fill=(0, 0, 0, 255))
+    return badge
 
 
 # ----- artwork, value & suit, health -----
@@ -169,7 +207,8 @@ def _body_font(style):
 def _layout(markup, max_width, block_width=None):
     """Wrap rich text into lines of (kind, content, style, width) items; words never split across lines.
 
-    kind is "text" (content = string) or "symbol" (content = RGBA image already scaled for the card).
+    kind is "text" (content = string), "symbol" (content = RGBA image already scaled for the card),
+    or "block" (an image on a row of its own, e.g. [divider]).
     """
     items = []  # "word" groups (glued pieces without spaces between), "space", "newline" or "block"
     for segment in richtext.parse(markup):
@@ -179,10 +218,11 @@ def _layout(markup, max_width, block_width=None):
             else:
                 height = symbols.symbol_height(segment.name, segment.value, config.FONT_SIZES["body"], segment.bold)
             image = symbols.scaled_symbol(segment.name, segment.value, height)
-            piece = ("symbol", image, None, image.width)
             if segment.name in richtext.BLOCK_SYMBOLS:
-                items.append(["block", [piece]])
-            elif items and items[-1][0] == "word":
+                items.append(["block", [("block", image, None, image.width)]])
+                continue
+            piece = ("symbol", image, None, image.width)
+            if items and items[-1][0] == "word":
                 items[-1][1].append(piece)
             else:
                 items.append(["word", [piece]])
@@ -234,18 +274,20 @@ def _layout(markup, max_width, block_width=None):
     return lines
 
 
-def _draw_description(face, draw, markup, top, max_width):
+def _draw_description(face, draw, markup, top, max_width, left=None):
+    """Draw the description from `top`; lines are centered, or start at x = `left` (block rows stay centered)."""
     base_font, _ = _body_font(richtext.Style())
     text_height = base_font.getbbox("Ay")[3] + 3
     y = top
     for line in _layout(markup, max_width, block_width=face.width * config.DIVIDER_WIDTH):
         # Lines holding large symbols grow so the symbols never overlap neighbouring lines
-        symbol_heights = [piece[1].height + config.SYMBOL_LINE_PADDING for piece in line if piece[0] == "symbol"]
+        symbol_heights = [piece[1].height + config.SYMBOL_LINE_PADDING for piece in line if piece[0] != "text"]
         line_height = max([text_height, *symbol_heights])
         text_offset = (line_height - text_height) / 2
-        x = (face.width - sum(piece[3] for piece in line)) / 2
+        is_block = any(piece[0] == "block" for piece in line)
+        x = (face.width - sum(piece[3] for piece in line)) / 2 if left is None or is_block else left
         for kind, content, style, piece_width in line:
-            if kind == "symbol":  # centered on the line
+            if kind != "text":  # symbols are centered on the line
                 face.paste(content, (int(x), int(y + (line_height - content.height) / 2)), mask=content)
             else:
                 font, fake_bold = _body_font(style)

@@ -13,17 +13,18 @@ import customtkinter as ctk
 from PIL import Image
 
 import config
-from card_model import CHARACTER, MAX_HEALTH, MIN_HEALTH, STANDARD, SUIT_COUNT, VALUES, Card
+from card_model import (CHARACTER, MAX_HEALTH, MAX_PRICE, MIN_HEALTH, MIN_PRICE, SHOP, SHOP_BORDER_COLORS, STANDARD,
+                        SUIT_COUNT, VALUES, Card)
 from card_renderer import generate_card
 from rich_text_editor import RichTextEditor
-from storage import CardStore
+from data_access.storage import CardStore
 
 # ---------- GUI logic ----------
 # README / config buttons. Hidden in the PyInstaller exe (sys.frozen), which runs from a temp
 # folder without README.md or an editable config.py.
 SHOW_DEV_TOOLS = not getattr(sys, "frozen", False)
 
-KIND_LABELS = {STANDARD: "Standard", CHARACTER: "Character"}
+KIND_LABELS = {STANDARD: "Standard", CHARACTER: "Character", SHOP: "Shop"}
 PREVIEW_HEIGHT = 460  # on-screen preview height in px; exports are always full resolution
 FIELD_WIDTH = 280
 SETTINGS_WIDTH = 250  # fixed, so the window doesn't change width when switching card kind
@@ -71,7 +72,8 @@ def editor_card() -> Card:
         value=value_var.get(),
         suit=suit_var.get(),
         health=health_var.get(),
-        border_color=border_var.get(),
+        price=price_var.get(),
+        border_color=shop_border_var.get() if kind_var.get() == SHOP else border_var.get(),
         subtitle=subtitle_entry.get(),
         description=description_editor.get_markup(),
     ).normalized()
@@ -107,11 +109,11 @@ def save_image():
 
 
 def show_kind_sections(*_):
-    """Standard cards show value & suit and border color; character cards show health (fixed border)."""
-    is_standard = kind_var.get() == STANDARD
+    """Standard: value & suit and border color. Character: health (fixed border). Shop: price and frame color."""
     kind_selector.set(KIND_LABELS[kind_var.get()])
-    shown = (value_panel, border_panel) if is_standard else (health_panel,)
-    for panel in (value_panel, border_panel, health_panel):
+    shown = {STANDARD: (value_panel, border_panel), CHARACTER: (health_panel,),
+             SHOP: (price_panel, shop_border_panel)}[kind_var.get()]
+    for panel in (value_panel, border_panel, health_panel, price_panel, shop_border_panel):
         if panel not in shown:
             panel.pack_forget()
     for panel in shown:  # in order, above the artwork section
@@ -138,6 +140,16 @@ def highlight_selected_border(*_):
 
 def show_health(*_):
     health_label.configure(text=str(health_var.get()))
+
+
+def show_price(*_):
+    price_label.configure(text=str(price_var.get()))
+
+
+def highlight_selected_shop_border(*_):
+    for name, button in shop_border_buttons.items():
+        button.configure(border_color=OUTLINE_TEXT if name == shop_border_var.get() else UNSELECTED_BORDER)
+    shop_border_name.configure(text=shop_border_var.get().capitalize())
 
 
 def show_art_name(*_):
@@ -236,8 +248,12 @@ def load_into_editor(card):
             border_var.set(card.border_color)
             value_var.set(card.value)
             suit_var.set(card.suit)
+        elif card.kind == SHOP:
+            shop_border_var.set(card.border_color)
         if card.health is not None:
             health_var.set(card.health)
+        if card.price is not None:
+            price_var.set(card.price)
         for entry, text in ((title_entry, card.title), (subtitle_entry, card.subtitle)):
             entry.delete(0, "end")
             entry.insert(0, text)
@@ -256,7 +272,8 @@ def shorten(text):
 
 
 def card_label(card):
-    return shorten(card.title.strip() or "(untitled)")
+    prefix = {CHARACTER: "♟ ", SHOP: "$ "}.get(card.kind, "")  # kind marker in the sidebar
+    return prefix + shorten(card.title.strip() or "(untitled)")
 
 
 def ask_name(title, prompt):
@@ -353,6 +370,7 @@ def collection_menu_items(collection):
     return [
         ("Add card", lambda: new_card(collection.id)),
         ("Add character card", lambda: new_card(collection.id, CHARACTER)),
+        ("Add shop card", lambda: new_card(collection.id, SHOP)),
         ("Rename…", lambda: rename_collection(collection)),
         ("Delete collection…", lambda: delete_collection(collection)),
     ]
@@ -394,9 +412,8 @@ def refresh_sidebar():
                          anchor="w").pack(fill="x", padx=(26, 0))
         for card in cards:
             selected = card.id == state.card_id
-            prefix = "♟ " if card.kind == CHARACTER else ""
             button = ctk.CTkButton(
-                collections_list, text=prefix + card_label(card), anchor="w", height=28,
+                collections_list, text=card_label(card), anchor="w", height=28,
                 fg_color=ctk.ThemeManager.theme["CTkButton"]["fg_color"] if selected else "transparent",
                 text_color=DARK_TEXT if selected else OUTLINE_TEXT, hover_color=None if selected else HOVER_COLOR,
                 command=lambda i=card.id: select_card(i),
@@ -521,6 +538,34 @@ ctk.CTkSlider(health_row, from_=MIN_HEALTH, to=MAX_HEALTH, number_of_steps=MAX_H
 health_label = ctk.CTkLabel(health_row, text="", font=ctk.CTkFont(size=15, weight="bold"), width=30)
 health_label.pack(side="right")
 
+# Price (shop cards)
+price_section = section(settings_column, "Price")
+price_panel = price_section.master
+price_var = tk.IntVar(value=2)
+price_row = ctk.CTkFrame(price_section, fg_color="transparent")
+price_row.pack(fill="x")
+ctk.CTkSlider(price_row, from_=MIN_PRICE, to=MAX_PRICE, number_of_steps=MAX_PRICE - MIN_PRICE,
+              variable=price_var, width=170).pack(side="left", pady=8)
+price_label = ctk.CTkLabel(price_row, text="", font=ctk.CTkFont(size=15, weight="bold"), width=30)
+price_label.pack(side="right")
+
+# Frame color (shop cards)
+shop_border_section = section(settings_column, "Frame color")
+shop_border_panel = shop_border_section.master
+shop_border_var = tk.StringVar(value=SHOP_BORDER_COLORS[0])
+shop_border_row = ctk.CTkFrame(shop_border_section, fg_color="transparent")
+shop_border_row.pack(anchor="w")
+shop_border_buttons = {}
+for name in SHOP_BORDER_COLORS:
+    rgb = config.SHOP_FRAME_COLORS[name]
+    swatch = ctk.CTkButton(shop_border_row, text="", width=30, height=30, corner_radius=8, border_width=3,
+                           fg_color=hex_color(rgb), hover_color=hex_color(rgb),
+                           command=lambda n=name: shop_border_var.set(n))
+    swatch.pack(side="left", padx=(0, 6))
+    shop_border_buttons[name] = swatch
+shop_border_name = ctk.CTkLabel(shop_border_section, text="", text_color=MUTED_TEXT, anchor="w")
+shop_border_name.pack(fill="x", pady=(4, 0))
+
 # Border color
 border_section = section(settings_column, "Border color")
 border_panel = border_section.master
@@ -601,11 +646,13 @@ kind_var.trace_add("write", show_kind_sections)
 suit_var.trace_add("write", highlight_selected_suit)
 border_var.trace_add("write", highlight_selected_border)
 health_var.trace_add("write", show_health)
+price_var.trace_add("write", show_price)
+shop_border_var.trace_add("write", highlight_selected_shop_border)
 art_path_var.trace_add("write", show_art_name)
 # Editor changes -> preview + autosave
 for entry in (title_entry, subtitle_entry):
     entry.bind("<KeyRelease>", on_edit)
-for variable in (kind_var, value_var, suit_var, health_var, border_var, art_path_var):
+for variable in (kind_var, value_var, suit_var, health_var, price_var, border_var, shop_border_var, art_path_var):
     variable.trace_add("write", on_edit)
 include_back_var.trace_add("write", lambda *_: (store.set_setting("include_back", int(include_back_var.get())),
                                                  update_image()))
@@ -617,6 +664,8 @@ show_kind_sections()
 highlight_selected_suit()
 highlight_selected_border()
 show_health()
+show_price()
+highlight_selected_shop_border()
 show_art_name()
 set_status("Unsaved scratch card. Create or select a card to save your work.")
 last_card_id = store.last_opened_card_id()

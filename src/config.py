@@ -97,6 +97,18 @@ HEALTH_STEP = 0.0487  # preferred distance between bullets
 HEALTH_PER_COLUMN = 10
 HEALTH_COLUMN_STEP = 0.18
 
+# Shop cards: background images per frame color and an empty gold nugget for the price.
+# Made by tools/make_shop_assets.py; you can replace the PNGs with your own artwork.
+SHOP_FRAME_PATHS = {
+    "brown": BASE_DIR / "resources" / "templates" / "shop_brown.png",
+    "black": BASE_DIR / "resources" / "templates" / "shop_black.png",
+}  # keys: card_model.SHOP_BORDER_COLORS
+SHOP_FRAME_COLORS = {"brown": (139, 92, 42), "black": (28, 26, 24)}  # swatches in the app, ink in the generator
+SHOP_TEXT_MARGIN = 0.12  # left/right margin of the (left-aligned) description, relative to the card width
+PRICE_BADGE_PATH = BASE_DIR / "resources" / "misc" / "price_badge.png"
+PRICE_BADGE_CENTER = (0.89, 0.925)  # relative to card width / height
+PRICE_BADGE_SIZE = 0.125  # badge width relative to the card width
+
 # Vignette
 VIGNETTE_FLAG = True
 VIGNETTE_COLOR = (255, 255, 255, 255)
