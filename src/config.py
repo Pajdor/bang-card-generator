@@ -119,6 +119,7 @@ VALUE_OUTLINE_WIDTH = 3
 BORDER_PATH = BASE_DIR / "resources" / "misc" / "border.png"
 BACK_PLAYING_PATH = BASE_DIR / "resources" / "misc" / "back-playing.png"
 BACK_CHARACTER_PATH = BASE_DIR / "resources" / "misc" / "back-character.png"
+BACK_SHOP_PATH = BASE_DIR / "resources" / "misc" / "back-shop.png"  # from a scan of a Gold Rush card back
 DEFAULT_ART_PATH = BASE_DIR / "resources" / "misc" / "default-art.png"
 
 # README file path

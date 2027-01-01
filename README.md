@@ -195,7 +195,8 @@ resources/
 │                shop_brown.png / shop_black.png shop card backgrounds
 ├── suits/       hearts, clubs, diamonds, spades
 ├── fonts/       title.ttf, subtitle.ttf, body.ttf
-└── misc/        border, card backs, default artwork, health bullet, price_badge.png (empty gold nugget)
+└── misc/        border, card backs (back-shop.png: cleaned-up scan of a Gold Rush back), default artwork,
+                 health bullet, price_badge.png (empty gold nugget)
 ```
 
 ---
@@ -205,7 +206,7 @@ resources/
 - The preview is **scaled down** for screen display; exports are full resolution
 - Use high-resolution artwork for best print quality
 - Text wrapping is calculated dynamically based on font metrics
-- Card back type is selected automatically: playing back for standard and shop cards, character back for character cards
+- Card back type is selected automatically: playing back for standard cards, character back for character cards, Gold Rush back for shop cards
 - Long titles shrink automatically to fit the card
 
 ---

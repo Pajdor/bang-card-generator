@@ -67,7 +67,8 @@ def generate_card(card: Card, art_path, include_back: bool = False) -> Image.Ima
         _draw_health(face, card.health)
 
     if include_back:
-        back_path = config.BACK_CHARACTER_PATH if is_character else config.BACK_PLAYING_PATH
+        backs = {CHARACTER: config.BACK_CHARACTER_PATH, SHOP: config.BACK_SHOP_PATH}
+        back_path = backs.get(card.kind, config.BACK_PLAYING_PATH)
         back = Image.open(back_path).convert("RGBA").resize((width, height), Image.LANCZOS)
         back.paste(border, (0, 0), mask=border)
         result = Image.new("RGBA", (width * 2, height), (255, 255, 255, 255))
